@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.keepnc.data.local.DraftStorage
 import com.keepnc.data.local.NoteDraft
 import com.keepnc.data.repository.NotesRepository
+import com.keepnc.data.settings.NoteColorMetadata
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -104,14 +105,15 @@ class EditorViewModel @Inject constructor(
                 if (note != null) {
                     noteId = note.id
 
+                    val visibleContent = NoteColorMetadata.split(note.content).body
                     val titleTrimmed = note.title.trim()
-                    val firstLine = note.content.substringBefore('\n').trim()
+                    val firstLine = visibleContent.substringBefore('\n').trim()
                     val shouldStripTitle = titleTrimmed.isNotBlank() && firstLine == titleTrimmed
 
                     val finalContent = if (shouldStripTitle) {
-                        note.content.substringAfter('\n', missingDelimiterValue = "").trimStart('\r', '\n')
+                        visibleContent.substringAfter('\n', missingDelimiterValue = "").trimStart('\r', '\n')
                     } else {
-                        note.content
+                        visibleContent
                     }
 
                     initialTitle = note.title
@@ -144,7 +146,7 @@ class EditorViewModel @Inject constructor(
                         hasRestoredDraft.value = false
                     }
 
-                    if (shouldStripTitle) {
+                    if (shouldStripTitle && visibleContent == note.content) {
                         repository.updateNote(note.id, note.title, finalContent, note.category, note.favorite)
                         repository.triggerBackgroundSync()
                     }

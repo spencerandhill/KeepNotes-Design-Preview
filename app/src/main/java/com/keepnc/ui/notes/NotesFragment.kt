@@ -1,6 +1,14 @@
 package com.keepnc.ui.notes
 
 import android.os.Bundle
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.content.res.Configuration
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import com.google.android.material.radiobutton.MaterialRadioButton
+import com.keepnc.data.settings.CardAccent
+import com.keepnc.data.settings.NoteColorMetadata
 import android.view.LayoutInflater
 import android.view.Menu
 import android.view.MenuInflater
@@ -26,11 +34,8 @@ import com.keepnc.R
 import com.keepnc.data.settings.SettingsStorage
 import com.keepnc.databinding.FragmentNotesBinding
 import dagger.hilt.android.AndroidEntryPoint
-import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -57,8 +62,8 @@ class NotesFragment : Fragment() {
 
     private lateinit var adapter: NoteCardAdapter
 
-    // Tracks search input; SharedFlow avoids replaying an empty query on lifecycle restart
-    private val searchQuery = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    private var updatingSearch = false
+    private var pendingSearch: Job? = null
     private var wasInSelectionMode = false
     private lateinit var selectionBackCallback: OnBackPressedCallback
 
@@ -100,7 +105,8 @@ class NotesFragment : Fragment() {
         observeSelectionState()
         observeSyncState()
         observeCardFontSize()
-        setupSearchDebounce()
+        observeBoardAppearance()
+        setupBoardSearch()
         setupMenu()
     }
 
@@ -120,7 +126,10 @@ class NotesFragment : Fragment() {
                 viewModel.toggleSelection(note.id)
                 true
             },
-            cardFontSize = settingsStorage.getCardFontSize()
+            cardFontSize = settingsStorage.getCardFontSize(),
+            cardStyle = settingsStorage.getCardStyle(),
+            cardAccents = settingsStorage.cardAccents.value,
+            syncCardColors = settingsStorage.syncCardColors.value
         )
 
         binding.recyclerView.layoutManager = StaggeredGridLayoutManager(
@@ -224,16 +233,151 @@ class NotesFragment : Fragment() {
         }
     }
 
-    @OptIn(FlowPreview::class)
-    private fun setupSearchDebounce() {
+    private fun observeBoardAppearance() {
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                searchQuery
-                    .debounce(300)
-                    .collectLatest { query ->
-                        viewModel.setSearchQuery(query)
+                launch {
+                    settingsStorage.syncCardColors.collect { sync ->
+                        if (adapter.syncCardColors != sync) {
+                            adapter.syncCardColors = sync
+                            adapter.notifyDataSetChanged()
+                        }
                     }
+                }
+                launch {
+                    settingsStorage.cardStyle.collect { style ->
+                        if (adapter.cardStyle != style) {
+                            adapter.cardStyle = style
+                            adapter.notifyDataSetChanged()
+                        }
+                    }
+                }
+                launch {
+                    settingsStorage.cardAccents.collect { accents ->
+                        if (adapter.cardAccents != accents) {
+                            adapter.cardAccents = accents
+                            adapter.notifyDataSetChanged()
+                        }
+                    }
+                }
             }
+        }
+    }
+
+    private fun setupBoardSearch() {
+        val search = binding.boardSearch
+        binding.root.isFocusableInTouchMode = true
+        binding.root.requestFocus()
+        search.setQuery((viewModel.currentFilter.value as? NotesFilter.Search)?.query.orEmpty(), false)
+        search.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
+            override fun onQueryTextSubmit(query: String?): Boolean {
+                pendingSearch?.cancel()
+                viewModel.setSearchQuery(query.orEmpty())
+                search.clearFocus()
+                return true
+            }
+            override fun onQueryTextChange(newText: String?): Boolean {
+                if (!updatingSearch) {
+                    pendingSearch?.cancel()
+                    val previousFilter = viewModel.currentFilter.value
+                    val query = newText.orEmpty()
+                    if (query.isBlank()) viewModel.setSearchQuery("")
+                    else pendingSearch = viewLifecycleOwner.lifecycleScope.launch {
+                        delay(250)
+                        if (viewModel.currentFilter.value == previousFilter && viewModel.selectedNoteIds.value.isEmpty()) {
+                            viewModel.setSearchQuery(query)
+                        }
+                    }
+                }
+                return true
+            }
+        })
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.currentFilter.collect { filter ->
+                    val query = (filter as? NotesFilter.Search)?.query.orEmpty()
+                    if (search.query.toString() != query) {
+                        pendingSearch?.cancel()
+                        updatingSearch = true
+                        try { search.setQuery(query, false) } finally { updatingSearch = false }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Each choice previews the real color in the current light/dark mode. */
+    private fun showAccentDialog() {
+        val ids = viewModel.selectedNoteIds.value.toSet()
+        if (ids.isEmpty()) return
+        val context = requireContext()
+        val density = resources.displayMetrics.density
+        fun dp(value: Int) = (value * density + 0.5f).toInt()
+        val dark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val list = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(4), dp(20), dp(4))
+        }
+        val sync = settingsStorage.syncCardColors.value
+        val selected = ids.map { id ->
+            if (sync) adapter.currentList.firstOrNull { it.id == id }?.let { NoteColorMetadata.accent(it.content) }
+                ?: CardAccent.DEFAULT
+            else settingsStorage.cardAccents.value[id] ?: CardAccent.DEFAULT
+        }.distinct().singleOrNull()
+        val scroll = ScrollView(context).apply { addView(list) }
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle(if (sync) R.string.card_accent_sync_title else R.string.card_accent_local_title)
+            .setView(scroll)
+            .setNegativeButton(R.string.cancel, null)
+            .create()
+        CardAccent.entries.forEach { accent ->
+            val backgroundColor = if (accent == CardAccent.DEFAULT)
+                com.google.android.material.color.MaterialColors.getColor(binding.root, com.google.android.material.R.attr.colorSurface)
+                else Color.parseColor(if (dark) accent.darkHex else accent.lightHex)
+            val foreground = if (accent == CardAccent.DEFAULT)
+                com.google.android.material.color.MaterialColors.getColor(binding.root, com.google.android.material.R.attr.colorOnSurface)
+                else Color.parseColor(if (dark) "#F4F2EF" else "#202722")
+            val option = MaterialRadioButton(context).apply {
+                text = getString(accent.labelRes)
+                setTextColor(foreground)
+                buttonTintList = android.content.res.ColorStateList.valueOf(foreground)
+                isChecked = accent == selected
+                minHeight = dp(48)
+                setPadding(dp(12), dp(4), dp(12), dp(4))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(backgroundColor)
+                }
+                setOnClickListener {
+                    dialog.dismiss()
+                    if (sync) applySyncedAccent(ids, accent)
+                    else {
+                        settingsStorage.setCardAccent(ids, accent)
+                        viewModel.clearSelection()
+                    }
+                }
+            }
+            list.addView(option, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
+        }
+        dialog.show()
+    }
+
+    private fun applySyncedAccent(ids: Set<Long>, accent: CardAccent) {
+        val progress = MaterialAlertDialogBuilder(requireContext())
+            .setMessage(R.string.card_accent_sync_progress)
+            .setCancelable(false)
+            .create()
+        progress.show()
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val failed = viewModel.setSyncedCardAccent(ids, accent)
+                if (failed.isNotEmpty()) {
+                    Snackbar.make(binding.root, getString(R.string.card_accent_sync_failed, failed.size),
+                        Snackbar.LENGTH_LONG).show()
+                }
+            } finally { progress.dismiss() }
         }
     }
 
@@ -241,29 +385,11 @@ class NotesFragment : Fragment() {
         requireActivity().addMenuProvider(object : MenuProvider {
             override fun onCreateMenu(menu: Menu, menuInflater: MenuInflater) {
                 menuInflater.inflate(R.menu.toolbar_notes_menu, menu)
-
-                val searchItem = menu.findItem(R.id.action_search)
-                val searchView = searchItem?.actionView as? SearchView
-                searchView?.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
-                    override fun onQueryTextSubmit(query: String?) = false
-                    override fun onQueryTextChange(newText: String?): Boolean {
-                        searchQuery.tryEmit(newText ?: "")
-                        return true
-                    }
-                })
-                searchView?.setOnCloseListener {
-                    searchQuery.tryEmit("")
-                    false
-                }
             }
 
             override fun onPrepareMenu(menu: Menu) {
                 val isSelectionMode = viewModel.selectedNoteIds.value.isNotEmpty()
-                val searchItem = menu.findItem(R.id.action_search)
-                if (isSelectionMode && searchItem?.isActionViewExpanded == true) {
-                    searchItem.collapseActionView()
-                }
-                searchItem?.isVisible = !isSelectionMode
+                menu.findItem(R.id.action_card_accent)?.isVisible = isSelectionMode
                 menu.findItem(R.id.action_sync)?.isVisible = !isSelectionMode
                 menu.findItem(R.id.action_delete_selected)?.isVisible = isSelectionMode
                 menu.findItem(R.id.action_clear_selection)?.isVisible = isSelectionMode
@@ -271,6 +397,10 @@ class NotesFragment : Fragment() {
 
             override fun onMenuItemSelected(menuItem: MenuItem): Boolean {
                 return when (menuItem.itemId) {
+                    R.id.action_card_accent -> {
+                        showAccentDialog()
+                        true
+                    }
                     R.id.action_sync -> {
                         viewModel.syncNotes()
                         true
@@ -309,7 +439,15 @@ class NotesFragment : Fragment() {
                     adapter.updateSelection(selectedIds)
                     selectionBackCallback.isEnabled = isSelectionMode
 
+                    binding.boardSearch.visibility = if (isSelectionMode) View.INVISIBLE else View.VISIBLE
                     if (isSelectionMode) {
+                        pendingSearch?.cancel()
+                        val query = (viewModel.currentFilter.value as? NotesFilter.Search)?.query.orEmpty()
+                        if (binding.boardSearch.query.toString() != query) {
+                            updatingSearch = true
+                            try { binding.boardSearch.setQuery(query, false) } finally { updatingSearch = false }
+                        }
+                        binding.boardSearch.clearFocus()
                         binding.fab.hide()
                         binding.fabNewList.hide()
                         binding.swipeRefresh.isEnabled = false
@@ -384,6 +522,7 @@ class NotesFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        pendingSearch?.cancel()
         super.onDestroyView()
         _binding = null // prevent memory leaks — binding holds a reference to the View
     }

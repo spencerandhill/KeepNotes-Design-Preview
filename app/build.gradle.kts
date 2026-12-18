@@ -60,6 +60,10 @@ android {
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix = ".preview"
+            versionNameSuffix = "-design-preview.2"
+        }
         release {
             isMinifyEnabled = true
             if (hasReleaseSigning) {

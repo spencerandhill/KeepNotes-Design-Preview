@@ -159,4 +159,25 @@
     <string name="settings_section_about">О приложении</string>
     <string name="settings_app_version">Версия %1$s</string>
     <string name="settings_server_url">Подключённый сервер</string>
+
+    <!-- Local board appearance -->
+    <string name="settings_card_style_title">Стиль карточек</string>
+    <string name="card_style_soft">Мягкий</string>
+    <string name="card_style_outline">Контур</string>
+    <string name="card_style_compact">Компактный</string>
+    <string name="card_style_classic">Классический</string>
+    <string name="action_card_accent">Цвет заметки</string>
+    <string name="card_accent_local_title">Цвет заметки (только на этом устройстве)</string>
+    <string name="card_accent_default">По умолчанию</string>
+    <string name="card_accent_sage">Шалфей</string>
+    <string name="card_accent_sky">Небесный</string>
+    <string name="card_accent_sand">Песочный</string>
+    <string name="card_accent_rose">Розовый</string>
+    <string name="card_accent_lavender">Лавандовый</string>
+    <string name="card_accent_aqua">Бирюзовый</string>
+    <string name="settings_sync_card_colors_title">Синхронизация цветов (экспериментально)</string>
+    <string name="settings_sync_card_colors_desc">Хранит цвета в комментариях Markdown. Передаются только новые цвета синхронизированных заметок; другие редакторы могут удалить комментарии.</string>
+    <string name="card_accent_sync_title">Цвет заметки (синхронизация)</string>
+    <string name="card_accent_sync_progress">Сохранение цветов…</string>
+    <string name="card_accent_sync_failed">Не удалось безопасно сохранить %1$d цвет(а). Синхронизируйте заметки, проверьте соединение и повторите попытку.</string>
 </resources>

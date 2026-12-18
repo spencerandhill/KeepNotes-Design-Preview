@@ -159,4 +159,25 @@
     <string name="settings_section_about">À propos</string>
     <string name="settings_app_version">Version %1$s</string>
     <string name="settings_server_url">Serveur connecté</string>
+
+    <!-- Local board appearance -->
+    <string name="settings_card_style_title">Style des cartes</string>
+    <string name="card_style_soft">Doux</string>
+    <string name="card_style_outline">Contour</string>
+    <string name="card_style_compact">Compact</string>
+    <string name="card_style_classic">Classique</string>
+    <string name="action_card_accent">Couleur de la note</string>
+    <string name="card_accent_local_title">Couleur de la note (sur cet appareil uniquement)</string>
+    <string name="card_accent_default">Par défaut</string>
+    <string name="card_accent_sage">Sauge</string>
+    <string name="card_accent_sky">Bleu ciel</string>
+    <string name="card_accent_sand">Sable</string>
+    <string name="card_accent_rose">Rose</string>
+    <string name="card_accent_lavender">Lavande</string>
+    <string name="card_accent_aqua">Turquoise</string>
+    <string name="settings_sync_card_colors_title">Synchroniser les couleurs (expérimental)</string>
+    <string name="settings_sync_card_colors_desc">Enregistre les couleurs en commentaires Markdown. Seuls les choix de couleur sur des notes synchronisées sont envoyés ; d’autres éditeurs peuvent supprimer les commentaires.</string>
+    <string name="card_accent_sync_title">Couleur de la note (synchronisée)</string>
+    <string name="card_accent_sync_progress">Enregistrement des couleurs…</string>
+    <string name="card_accent_sync_failed">Impossible d’enregistrer %1$d couleur(s). Synchronisez les notes, vérifiez la connexion et réessayez.</string>
 </resources>

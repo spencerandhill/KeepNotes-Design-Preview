@@ -4,6 +4,7 @@ import androidx.room.Entity
 import androidx.room.Ignore
 import androidx.room.PrimaryKey
 import androidx.room.TypeConverters
+import com.keepnc.data.settings.NoteColorMetadata
 
 /**
  * Room database entity representing one note.
@@ -39,7 +40,7 @@ data class NoteEntity(
      */
     @get:Ignore
     val excerpt: String get() {
-        val trimmed = content.trim()
+        val trimmed = NoteColorMetadata.split(content).body.trim()
         if (trimmed.isEmpty()) return ""
 
         // Strip duplicate title from first line if present

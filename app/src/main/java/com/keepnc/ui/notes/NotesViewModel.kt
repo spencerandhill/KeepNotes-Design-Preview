@@ -3,6 +3,7 @@ package com.keepnc.ui.notes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.keepnc.data.repository.NotesRepository
+import com.keepnc.data.settings.CardAccent
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -106,6 +107,12 @@ class NotesViewModel @Inject constructor(
         } else {
             current + noteId
         }
+    }
+
+    suspend fun setSyncedCardAccent(ids: Set<Long>, accent: CardAccent): Set<Long> {
+        val failed = ids.filterNot { repository.setSyncedCardAccent(it, accent) }.toSet()
+        _selectedNoteIds.value = failed
+        return failed
     }
 
     fun clearSelection() {

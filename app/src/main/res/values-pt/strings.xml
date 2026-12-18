@@ -159,4 +159,25 @@
     <string name="settings_section_about">Sobre</string>
     <string name="settings_app_version">Versão %1$s</string>
     <string name="settings_server_url">Servidor ligado</string>
+
+    <!-- Local board appearance -->
+    <string name="settings_card_style_title">Estilo dos cartões</string>
+    <string name="card_style_soft">Suave</string>
+    <string name="card_style_outline">Contorno</string>
+    <string name="card_style_compact">Compacto</string>
+    <string name="card_style_classic">Clássico</string>
+    <string name="action_card_accent">Cor da nota</string>
+    <string name="card_accent_local_title">Cor da nota (apenas neste dispositivo)</string>
+    <string name="card_accent_default">Padrão</string>
+    <string name="card_accent_sage">Sálvia</string>
+    <string name="card_accent_sky">Azul-céu</string>
+    <string name="card_accent_sand">Areia</string>
+    <string name="card_accent_rose">Rosa</string>
+    <string name="card_accent_lavender">Lavanda</string>
+    <string name="card_accent_aqua">Turquesa</string>
+    <string name="settings_sync_card_colors_title">Sincronizar cores (experimental)</string>
+    <string name="settings_sync_card_colors_desc">Guarda cores como comentários Markdown. Apenas novas cores de notas sincronizadas são enviadas; outros editores podem remover os comentários.</string>
+    <string name="card_accent_sync_title">Cor da nota (sincronizada)</string>
+    <string name="card_accent_sync_progress">Guardando cores…</string>
+    <string name="card_accent_sync_failed">Não foi possível guardar %1$d cores. Sincronize as notas, verifique a ligação e tente novamente.</string>
 </resources>

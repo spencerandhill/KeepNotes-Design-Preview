@@ -253,6 +253,43 @@ class NotesRepositoryTest {
         override fun getServerUrl(): String? = serverUrl
     }
 
+    @Test
+    fun `synced color only changes latest server content and preserves other fields`() = runTest(testDispatcher) {
+        fakeDao.notes[1L] = NoteEntity(id = 1L, serverId = 101L, title = "Old", content = "Cached old body", etag = "old", syncStatus = SyncStatus.SYNCED)
+        fakeApi.remoteNotes.add(NoteDto(id = 101L, title = "Latest", content = "Latest server text", category = "Work", favorite = true, etag = "latest", modified = 10L))
+        assertTrue(repository.setSyncedCardAccent(1L, com.keepnc.data.settings.CardAccent.SAGE))
+        val expected = "Latest server text\n\n<!-- ncnotes:color=sage -->"
+        assertEquals(expected, fakeApi.remoteNotes.single().content)
+        assertEquals("Work", fakeApi.remoteNotes.single().category)
+        assertTrue(fakeApi.remoteNotes.single().favorite)
+        assertEquals(expected, fakeDao.notes[1L]?.content)
+        assertTrue(repository.setSyncedCardAccent(1L, com.keepnc.data.settings.CardAccent.DEFAULT))
+        assertEquals("Latest server text", fakeApi.remoteNotes.single().content)
+    }
+
+    @Test
+    fun `conditional color write fails safely on conflict and dirty notes`() = runTest(testDispatcher) {
+        val local = NoteEntity(id = 1L, serverId = 101L, content = "Local text", syncStatus = SyncStatus.SYNCED)
+        fakeDao.notes[1L] = local
+        val remote = NoteDto(id = 101L, content = "Remote version", etag = "remote")
+        fakeApi.remoteNotes.add(remote)
+        fakeApi.rejectColorUpdate = true
+        assertFalse(repository.setSyncedCardAccent(1L, com.keepnc.data.settings.CardAccent.ROSE))
+        assertEquals(remote, fakeApi.remoteNotes.single())
+        assertEquals(local, fakeDao.notes[1L])
+        fakeApi.rejectColorUpdate = false
+        fakeDao.notes[1L] = local.copy(syncStatus = SyncStatus.DIRTY)
+        assertFalse(repository.setSyncedCardAccent(1L, com.keepnc.data.settings.CardAccent.SAGE))
+        assertEquals(remote, fakeApi.remoteNotes.single())
+    }
+
+    @Test
+    fun `ordinary editor save preserves color metadata`() = runTest(testDispatcher) {
+        fakeDao.notes[1L] = NoteEntity(id = 1L, content = "Original\n\n<!-- ncnotes:color=sky -->")
+        repository.updateNote(1L, "Note", "Edited", "", false)
+        assertEquals("Edited\n\n<!-- ncnotes:color=sky -->", fakeDao.notes[1L]?.content)
+    }
+
     private class FakeNoteDao : NoteDao {
         val notes = mutableMapOf<Long, NoteEntity>()
 
@@ -292,6 +329,7 @@ class NotesRepositoryTest {
     private class FakeNotesApi : NotesApi {
         val remoteNotes = mutableListOf<NoteDto>()
         val deletedNoteIds = mutableListOf<Long>()
+        var rejectColorUpdate = false
         var getNotesCalls = 0
         var getSettingsCalls = 0
         var settingsResponse = NotesSettingsDto(notesPath = "Notes")
@@ -318,6 +356,13 @@ class NotesRepositoryTest {
         override suspend fun updateNote(id: Long, note: NoteUpdateRequest): NoteDto {
             updateNoteGate?.await()
             return NoteDto(id = id, title = note.title, content = note.content, etag = "etag-2", modified = 20L)
+        }
+        override suspend fun updateNoteContent(id: Long, etag: String, note: com.keepnc.data.remote.dto.NoteContentUpdateRequest): NoteDto {
+            val current = remoteNotes.first { it.id == id }
+            check(!rejectColorUpdate && current.etag == etag)
+            val updated = current.copy(content = note.content, etag = "etag-color", modified = current.modified + 1)
+            remoteNotes[remoteNotes.indexOf(current)] = updated
+            return updated
         }
         override suspend fun deleteNote(id: Long) {
             deletedNoteIds.add(id)

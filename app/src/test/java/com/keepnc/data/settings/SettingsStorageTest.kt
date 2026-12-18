@@ -192,6 +192,40 @@ class SettingsStorageTest {
         assertFalse(fakePrefs.getBoolean(SettingsStorage.KEY_SHOW_SHARE_IN_NEXTCLOUD, true))
     }
 
+    @Test
+    fun `board styles persist across storage recreation`() {
+        assertEquals(CardStyle.SOFT, storage.getCardStyle())
+        storage.setCardStyle(CardStyle.COMPACT)
+        assertEquals(CardStyle.COMPACT, storage.cardStyle.value)
+        assertEquals(CardStyle.COMPACT, SettingsStorage(fakePrefs).getCardStyle())
+        assertEquals(CardStyle.SOFT, CardStyle.fromKey("future-style"))
+    }
+
+    @Test
+    fun `note accents persist independently and reset without touching other preferences`() {
+        storage.setCardStyle(CardStyle.OUTLINE)
+        storage.setCardAccent(setOf(5L, 7L), CardAccent.SAGE)
+        storage.setCardAccent(setOf(8L), CardAccent.ROSE)
+        assertEquals(CardAccent.SAGE, storage.cardAccents.value[5L])
+        val reopened = SettingsStorage(fakePrefs)
+        assertEquals(mapOf(5L to CardAccent.SAGE, 7L to CardAccent.SAGE, 8L to CardAccent.ROSE), reopened.cardAccents.value)
+        reopened.setCardAccent(setOf(5L), CardAccent.DEFAULT)
+        assertNull(SettingsStorage(fakePrefs).cardAccents.value[5L])
+        assertEquals(CardAccent.SAGE, reopened.cardAccents.value[7L])
+        reopened.clearCardAccents()
+        assertTrue(SettingsStorage(fakePrefs).cardAccents.value.isEmpty())
+        assertEquals(CardStyle.OUTLINE, SettingsStorage(fakePrefs).getCardStyle())
+    }
+
+    @Test
+    fun `experimental color sync is opt-in and persists`() {
+        assertFalse(storage.syncCardColors.value)
+        storage.setSyncCardColors(true)
+        assertTrue(SettingsStorage(fakePrefs).syncCardColors.value)
+        storage.setSyncCardColors(false)
+        assertFalse(SettingsStorage(fakePrefs).syncCardColors.value)
+    }
+
     private class FakeSharedPreferences : SharedPreferences {
         private val values = mutableMapOf<String, Any?>()
 

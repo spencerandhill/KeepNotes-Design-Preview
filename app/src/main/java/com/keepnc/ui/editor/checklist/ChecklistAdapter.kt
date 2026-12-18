@@ -32,6 +32,8 @@ class ChecklistAdapter(
     private val onItemRemoved: (previousItems: List<ChecklistItem>, removedItem: ChecklistItem) -> Unit = { _, _ -> }
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
+    var compactRows: Boolean = true
+
     private var items: MutableList<ChecklistItem> = mutableListOf()
     private var rows: MutableList<ChecklistRow> = mutableListOf()
 
@@ -498,6 +500,9 @@ class ChecklistAdapter(
                 binding.root.paddingBottom
             )
 
+            val verticalPadding = ((if (compactRows) 3 else 8) * density + 0.5f).toInt()
+            binding.etItemText.setPaddingRelative(binding.etItemText.paddingStart, verticalPadding,
+                binding.etItemText.paddingEnd, verticalPadding)
             binding.etItemText.setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSize.editorContentSp)
             binding.etItemText.isEnabled = isEditingEnabled
             binding.cbItem.isEnabled = isEditingEnabled

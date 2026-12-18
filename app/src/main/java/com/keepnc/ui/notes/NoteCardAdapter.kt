@@ -1,6 +1,10 @@
 package com.keepnc.ui.notes
 
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.Typeface
 import android.util.TypedValue
+import androidx.core.view.updateLayoutParams
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -12,6 +16,9 @@ import com.keepnc.R
 import com.keepnc.data.local.NoteEntity
 import com.keepnc.data.local.SyncStatus
 import com.keepnc.data.settings.FontSizePreset
+import com.keepnc.data.settings.CardStyle
+import com.keepnc.data.settings.CardAccent
+import com.keepnc.data.settings.NoteColorMetadata
 import com.keepnc.databinding.ItemNoteCardBinding
 import com.keepnc.ui.MarkwonFactory
 
@@ -31,7 +38,10 @@ import com.keepnc.ui.MarkwonFactory
 class NoteCardAdapter(
     private val onNoteClick: (NoteEntity) -> Unit,
     private val onNoteLongClick: (NoteEntity) -> Boolean,
-    var cardFontSize: FontSizePreset = FontSizePreset.DEFAULT
+    var cardFontSize: FontSizePreset = FontSizePreset.DEFAULT,
+    var cardStyle: CardStyle = CardStyle.DEFAULT,
+    var cardAccents: Map<Long, CardAccent> = emptyMap(),
+    var syncCardColors: Boolean = false
 ) : ListAdapter<NoteEntity, NoteCardAdapter.NoteViewHolder>(DiffCallback) {
 
     private var selectedIds: Set<Long> = emptySet()
@@ -60,9 +70,22 @@ class NoteCardAdapter(
         private val markwon by lazy { MarkwonFactory.createForCard(binding.root.context) }
 
         fun bind(note: NoteEntity) {
-            // Apply card font size
-            binding.tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, cardFontSize.cardTitleSp)
-            binding.tvContent.setTextSize(TypedValue.COMPLEX_UNIT_SP, cardFontSize.cardContentSp)
+            val card = binding.root
+            val density = card.resources.displayMetrics.density
+            fun dp(value: Int) = (value * density + 0.5f).toInt()
+            val classic = cardStyle == CardStyle.CLASSIC
+            card.radius = dp(cardStyle.radiusDp).toFloat()
+            card.updateLayoutParams<ViewGroup.MarginLayoutParams> {
+                val gap = dp(cardStyle.gapDp)
+                setMargins(gap, gap, gap, gap)
+            }
+            binding.cardContent.setPadding(dp(cardStyle.paddingDp), dp(cardStyle.paddingDp),
+                dp(cardStyle.paddingDp), dp(cardStyle.paddingDp))
+            binding.tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, cardFontSize.cardTitleSp + cardStyle.fontBoostSp)
+            binding.tvTitle.typeface = Typeface.create(if (classic) "sans-serif-medium" else "sans-serif", if (classic) Typeface.NORMAL else Typeface.BOLD)
+            binding.tvContent.setTextSize(TypedValue.COMPLEX_UNIT_SP, cardFontSize.cardContentSp + cardStyle.fontBoostSp)
+            binding.tvContent.maxLines = cardStyle.previewLines
+            binding.tvContent.setLineSpacing(dp(if (classic) 0 else 2).toFloat(), 1f)
 
             // Title — hide when blank so the card looks cleaner
             if (note.title.isBlank()) {
@@ -104,6 +127,7 @@ class NoteCardAdapter(
             }
 
             // Favourite / pin icon
+            binding.ivFavorite.visibility = if (note.favorite || classic) View.VISIBLE else View.GONE
             binding.ivFavorite.setImageResource(
                 if (note.favorite) R.drawable.ic_star_filled else R.drawable.ic_star_outline
             )
@@ -114,22 +138,35 @@ class NoteCardAdapter(
                     note.syncStatus == SyncStatus.PENDING_DELETE
                 ) View.VISIBLE else View.GONE
 
-            // Selection visual state
-            val card = binding.root
-            val density = card.resources.displayMetrics.density
-            if (note.id in selectedIds) {
-                card.strokeWidth = (2.5f * density).toInt()
-                card.strokeColor = MaterialColors.getColor(card, com.google.android.material.R.attr.colorPrimary)
-                card.setCardBackgroundColor(
-                    MaterialColors.getColor(card, com.google.android.material.R.attr.colorSecondaryContainer)
-                )
-            } else {
-                card.strokeWidth = (1f * density).toInt()
-                card.strokeColor = MaterialColors.getColor(card, com.google.android.material.R.attr.colorOutlineVariant)
-                card.setCardBackgroundColor(
-                    MaterialColors.getColor(card, com.google.android.material.R.attr.colorSurface)
-                )
+            // Reset all visual properties on every bind (holders are recycled).
+            val selected = note.id in selectedIds
+            val dark = (card.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                Configuration.UI_MODE_NIGHT_YES
+            val accent = if (syncCardColors) NoteColorMetadata.accent(note.content)
+                else cardAccents[note.id] ?: CardAccent.DEFAULT
+            val customAccent = accent != CardAccent.DEFAULT && !selected
+            val background = when {
+                selected -> MaterialColors.getColor(card, com.google.android.material.R.attr.colorSecondaryContainer)
+                customAccent -> Color.parseColor(if (dark) accent.darkHex else accent.lightHex)
+                cardStyle == CardStyle.SOFT -> MaterialColors.getColor(card, com.google.android.material.R.attr.colorSurfaceContainerHigh)
+                else -> MaterialColors.getColor(card, com.google.android.material.R.attr.colorSurface)
             }
+            val foreground = if (selected) MaterialColors.getColor(card, com.google.android.material.R.attr.colorOnSecondaryContainer)
+                else if (customAccent) Color.parseColor(if (dark) "#F4F2EF" else "#202722")
+                else MaterialColors.getColor(card, com.google.android.material.R.attr.colorOnSurface)
+            val secondary = if (selected) foreground
+                else if (customAccent) Color.parseColor(if (dark) "#E2DEDA" else "#35443D")
+                else MaterialColors.getColor(card, com.google.android.material.R.attr.colorOnSurfaceVariant)
+            card.setCardBackgroundColor(background)
+            card.strokeWidth = dp(if (selected) 3 else cardStyle.strokeDp)
+            card.strokeColor = if (selected) MaterialColors.getColor(card, com.google.android.material.R.attr.colorPrimary)
+                else if (customAccent) secondary
+                else MaterialColors.getColor(card, com.google.android.material.R.attr.colorOutlineVariant)
+            binding.tvTitle.setTextColor(foreground)
+            binding.tvContent.setTextColor(secondary)
+            binding.tvContent.setLinkTextColor(if (customAccent) foreground else MaterialColors.getColor(card, com.google.android.material.R.attr.colorPrimary))
+            binding.ivFavorite.setColorFilter(foreground)
+            card.isSelected = selected
 
             binding.root.setOnClickListener { onNoteClick(note) }
             binding.root.setOnLongClickListener { onNoteLongClick(note) }

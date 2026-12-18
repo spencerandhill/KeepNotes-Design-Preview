@@ -417,6 +417,7 @@ class EditorFragment : Fragment() {
                 }
             }
         )
+        checklistAdapter.compactRows = settingsStorage.getCardStyle() != com.keepnc.data.settings.CardStyle.CLASSIC
         checklistTouchHelper = ItemTouchHelper(ChecklistItemTouchCallback(checklistAdapter))
         binding.rvChecklist.layoutManager = LinearLayoutManager(requireContext())
         binding.rvChecklist.adapter = checklistAdapter

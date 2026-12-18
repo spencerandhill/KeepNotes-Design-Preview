@@ -782,6 +782,8 @@ class EditorViewModelTest {
             syncGate?.await()
             return NoteDto(id = id)
         }
+        override suspend fun updateNoteContent(id: Long, etag: String, note: com.keepnc.data.remote.dto.NoteContentUpdateRequest): NoteDto =
+            error("Color sync is not used in this test")
         override suspend fun deleteNote(id: Long) {
             syncGate?.await()
         }

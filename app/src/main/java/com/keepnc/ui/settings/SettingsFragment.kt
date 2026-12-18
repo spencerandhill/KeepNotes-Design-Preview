@@ -14,6 +14,7 @@ import com.keepnc.R
 import com.keepnc.data.auth.BiometricAuthHelper
 import com.keepnc.data.settings.AppLanguage
 import com.keepnc.data.settings.AppTheme
+import com.keepnc.data.settings.CardStyle
 import com.keepnc.data.settings.FontSizePreset
 import com.keepnc.databinding.FragmentSettingsBinding
 import dagger.hilt.android.AndroidEntryPoint
@@ -69,6 +70,11 @@ class SettingsFragment : Fragment() {
         binding.rowShowShareInNextcloud.setOnClickListener {
             viewModel.setShowShareInNextcloud(!binding.switchShowShareInNextcloud.isChecked)
         }
+
+        binding.rowSyncCardColors.setOnClickListener {
+            viewModel.setSyncCardColors(!binding.switchSyncCardColors.isChecked)
+        }
+        binding.rowCardStyle.setOnClickListener { showCardStyleDialog() }
 
         binding.rowAppTheme.setOnClickListener {
             showThemeDialog()
@@ -128,6 +134,19 @@ class SettingsFragment : Fragment() {
                 }
             }
         }
+    }
+
+    private fun showCardStyleDialog() {
+        val styles = CardStyle.entries
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.settings_card_style_title)
+            .setSingleChoiceItems(styles.map { getString(it.labelRes) }.toTypedArray(),
+                styles.indexOf(viewModel.cardStyle.value)) { dialog, which ->
+                viewModel.setCardStyle(styles[which])
+                dialog.dismiss()
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
     }
 
     private fun showThemeDialog() {
@@ -222,6 +241,16 @@ class SettingsFragment : Fragment() {
                 launch {
                     viewModel.showShareInNextcloud.collect { isChecked ->
                         binding.switchShowShareInNextcloud.isChecked = isChecked
+                    }
+                }
+                launch {
+                    viewModel.syncCardColors.collect { enabled ->
+                        binding.switchSyncCardColors.isChecked = enabled
+                    }
+                }
+                launch {
+                    viewModel.cardStyle.collect { style ->
+                        binding.tvCardStyleValue.text = getString(style.labelRes)
                     }
                 }
                 launch {

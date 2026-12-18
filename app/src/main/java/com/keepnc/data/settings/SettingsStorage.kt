@@ -69,6 +69,31 @@ open class SettingsStorage {
     }
     open val appLockEnabled: StateFlow<Boolean> by lazy { _appLockEnabled.asStateFlow() }
 
+    private val _cardStyle: MutableStateFlow<CardStyle> by lazy {
+        MutableStateFlow(CardStyle.fromKey(prefs.getString(KEY_CARD_STYLE, null)))
+    }
+    open val cardStyle: StateFlow<CardStyle> by lazy { _cardStyle.asStateFlow() }
+
+    private val _syncCardColors: MutableStateFlow<Boolean> by lazy {
+        MutableStateFlow(prefs.getBoolean(KEY_SYNC_CARD_COLORS, false))
+    }
+    open val syncCardColors: StateFlow<Boolean> by lazy { _syncCardColors.asStateFlow() }
+
+    open fun setSyncCardColors(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SYNC_CARD_COLORS, enabled).apply()
+        _syncCardColors.value = enabled
+    }
+
+    private val _cardAccents: MutableStateFlow<Map<Long, CardAccent>> by lazy {
+        MutableStateFlow(prefs.all.mapNotNull { (key, value) ->
+            if (!key.startsWith(KEY_CARD_ACCENT_PREFIX)) return@mapNotNull null
+            val id = key.removePrefix(KEY_CARD_ACCENT_PREFIX).toLongOrNull() ?: return@mapNotNull null
+            val accent = CardAccent.fromKey(value as? String)
+            if (accent == CardAccent.DEFAULT) null else id to accent
+        }.toMap())
+    }
+    open val cardAccents: StateFlow<Map<Long, CardAccent>> by lazy { _cardAccents.asStateFlow() }
+
     private val _appTheme: MutableStateFlow<AppTheme> by lazy {
         val key = prefs.getString(KEY_APP_THEME, AppTheme.DEFAULT.key)
         MutableStateFlow(AppTheme.fromKey(key))
@@ -141,6 +166,40 @@ open class SettingsStorage {
         _appLockEnabled.value = enabled
     }
 
+    open fun getCardStyle(): CardStyle = cardStyle.value
+
+    open fun setCardStyle(style: CardStyle) {
+        prefs.edit().putString(KEY_CARD_STYLE, style.key).apply()
+        _cardStyle.value = style
+    }
+
+    /** Local Room IDs survive ordinary server updates; colors are deliberately device-local. */
+    open fun setCardAccent(noteIds: Set<Long>, accent: CardAccent) {
+        val updated = _cardAccents.value.toMutableMap()
+        val editor = prefs.edit()
+        noteIds.filter { it > 0 }.forEach { id ->
+            val key = KEY_CARD_ACCENT_PREFIX + id
+            if (accent == CardAccent.DEFAULT) {
+                updated.remove(id)
+                editor.remove(key)
+            } else {
+                updated[id] = accent
+                editor.putString(key, accent.key)
+            }
+        }
+        editor.apply()
+        _cardAccents.value = updated.toMap()
+    }
+
+    /** Clear device-local note decoration when the local account is removed. */
+    open fun clearCardAccents() {
+        if (!hasBackingPrefs) return
+        val editor = prefs.edit()
+        prefs.all.keys.filter { it.startsWith(KEY_CARD_ACCENT_PREFIX) }.forEach { editor.remove(it) }
+        editor.apply()
+        _cardAccents.value = emptyMap()
+    }
+
     open fun getAppTheme(): AppTheme =
         AppTheme.fromKey(prefs.getString(KEY_APP_THEME, AppTheme.DEFAULT.key))
 
@@ -196,6 +255,9 @@ open class SettingsStorage {
         const val KEY_EDITOR_FONT_SIZE = "editor_font_size"
         const val KEY_CARD_FONT_SIZE = "card_font_size"
         const val KEY_APP_LOCK_ENABLED = "app_lock_enabled"
+        const val KEY_SYNC_CARD_COLORS = "sync_card_colors_experimental"
+        const val KEY_CARD_STYLE = "card_style"
+        const val KEY_CARD_ACCENT_PREFIX = "card_accent_"
         const val KEY_APP_THEME = "app_theme"
         const val KEY_MOVE_CHECKED_TO_BOTTOM = "move_checked_to_bottom"
         const val KEY_STRIKETHROUGH_CHECKED_IN_MARKDOWN = "strikethrough_checked_in_markdown"

@@ -5,6 +5,7 @@ import com.keepnc.BuildConfig
 import com.keepnc.data.auth.TokenStorage
 import com.keepnc.data.settings.AppLanguage
 import com.keepnc.data.settings.AppTheme
+import com.keepnc.data.settings.CardStyle
 import com.keepnc.data.settings.FontSizePreset
 import com.keepnc.data.settings.SettingsStorage
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -28,6 +29,8 @@ class SettingsViewModel @Inject constructor(
     val strikethroughCheckedInMarkdown: StateFlow<Boolean> =
         settingsStorage.strikethroughCheckedInMarkdown
     val showShareInNextcloud: StateFlow<Boolean> = settingsStorage.showShareInNextcloud
+    val syncCardColors: StateFlow<Boolean> = settingsStorage.syncCardColors
+    val cardStyle: StateFlow<CardStyle> = settingsStorage.cardStyle
     val appTheme: StateFlow<AppTheme> = settingsStorage.appTheme
     val editorFontSize: StateFlow<FontSizePreset> = settingsStorage.editorFontSize
     val cardFontSize: StateFlow<FontSizePreset> = settingsStorage.cardFontSize
@@ -57,6 +60,14 @@ class SettingsViewModel @Inject constructor(
 
     fun setShowShareInNextcloud(enabled: Boolean) {
         settingsStorage.setShowShareInNextcloud(enabled)
+    }
+
+    fun setSyncCardColors(enabled: Boolean) {
+        settingsStorage.setSyncCardColors(enabled)
+    }
+
+    fun setCardStyle(style: CardStyle) {
+        settingsStorage.setCardStyle(style)
     }
 
     fun setAppTheme(theme: AppTheme) {

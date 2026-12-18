@@ -7,6 +7,10 @@ import com.keepnc.data.local.SyncStatus
 import com.keepnc.data.remote.NotesApi
 import com.keepnc.data.remote.ServerUrlUtils
 import com.keepnc.data.remote.dto.NoteCreateRequest
+import com.keepnc.data.remote.dto.NoteContentUpdateRequest
+import com.keepnc.data.settings.NoteColorMetadata
+import com.keepnc.data.settings.CardAccent
+import kotlinx.coroutines.CancellationException
 import com.keepnc.data.remote.dto.NoteDto
 import com.keepnc.data.remote.dto.NoteUpdateRequest
 import com.keepnc.data.auth.TokenStorage
@@ -129,13 +133,59 @@ class NotesRepository @Inject constructor(
         noteDao.update(
             existing.copy(
                 title = title,
-                content = content,
+                content = NoteColorMetadata.preserveForEdit(existing.content, content),
                 category = category,
                 favorite = favorite,
                 modified = System.currentTimeMillis() / 1000,
                 syncStatus = SyncStatus.DIRTY
             )
         )
+    }
+
+    /**
+     * Explicit, online-only experimental metadata change. GET the latest server version,
+     * PUT only the content with If-Match, and never send stale cached note text.
+     * Unsynced/dirty, read-only and unversioned notes are refused instead of risking data loss.
+     */
+    suspend fun setSyncedCardAccent(id: Long, accent: CardAccent): Boolean = withContext(ioDispatcher) {
+        syncMutex.withLock {
+            try {
+                val local = noteDao.getNoteById(id) ?: return@withLock false
+                val serverId = local.serverId ?: return@withLock false
+                if (local.syncStatus != SyncStatus.SYNCED) return@withLock false
+                // /settings was introduced in Notes API 1.2, as was If-Match.
+                notesApi.getSettings()
+                val remote = notesApi.getNote(serverId)
+                if (remote.readonly || remote.etag.isNullOrBlank() || remote.content == null) return@withLock false
+                val updated = NoteColorMetadata.withAccent(remote.content, accent) ?: return@withLock false
+                val result = if (updated == remote.content) remote else {
+                    notesApi.updateNoteContent(serverId, remote.etag, NoteContentUpdateRequest(updated))
+                }
+                // A server refusing or stripping the metadata is not reported as success.
+                val savedContent = result.content ?: return@withLock false
+                val savedParts = NoteColorMetadata.split(savedContent)
+                val expectedKey = if (accent == CardAccent.DEFAULT) null else accent.key
+                if (savedParts.key != expectedKey || savedParts.body != NoteColorMetadata.split(updated).body) return@withLock false
+                // Do not replace local unsaved edits if the user made them while the HTTP call ran.
+                val latest = noteDao.getNoteById(id) ?: return@withLock false
+                if (latest != local) return@withLock false
+                noteDao.update(local.copy(
+                    title = result.title ?: local.title,
+                    content = savedContent,
+                    category = result.category ?: local.category,
+                    favorite = result.favorite,
+                    etag = result.etag ?: local.etag,
+                    modified = result.modified,
+                    syncStatus = SyncStatus.SYNCED
+                ))
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // HTTP 412, network outage etc.: no unsafe fallback PUT.
+                false
+            }
+        }
     }
 
     /**
@@ -344,6 +394,7 @@ class NotesRepository @Inject constructor(
         syncMutex.withLock {
             noteDao.clearAll()
             settingsStorage.setNotesPath(null)
+            settingsStorage.clearCardAccents()
         }
     }
 
