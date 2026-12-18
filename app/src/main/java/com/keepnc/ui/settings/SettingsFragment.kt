@@ -71,9 +71,6 @@ class SettingsFragment : Fragment() {
             viewModel.setShowShareInNextcloud(!binding.switchShowShareInNextcloud.isChecked)
         }
 
-        binding.rowSyncCardColors.setOnClickListener {
-            viewModel.setSyncCardColors(!binding.switchSyncCardColors.isChecked)
-        }
         binding.rowCardStyle.setOnClickListener { showCardStyleDialog() }
 
         binding.rowAppTheme.setOnClickListener {
@@ -241,11 +238,6 @@ class SettingsFragment : Fragment() {
                 launch {
                     viewModel.showShareInNextcloud.collect { isChecked ->
                         binding.switchShowShareInNextcloud.isChecked = isChecked
-                    }
-                }
-                launch {
-                    viewModel.syncCardColors.collect { enabled ->
-                        binding.switchSyncCardColors.isChecked = enabled
                     }
                 }
                 launch {

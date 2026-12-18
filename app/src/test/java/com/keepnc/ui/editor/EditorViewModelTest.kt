@@ -745,7 +745,7 @@ class EditorViewModelTest {
         override suspend fun getNotesByServerId(serverId: Long): List<NoteEntity> = notes.values.filter { it.serverId == serverId }
         override suspend fun getNoteByServerId(serverId: Long): NoteEntity? = notes.values.find { it.serverId == serverId }
         override suspend fun getNoteById(id: Long): NoteEntity? = notes[id]
-        override suspend fun getDirtyNotes(): List<NoteEntity> = notes.values.filter { it.syncStatus == SyncStatus.DIRTY }
+        override suspend fun getDirtyNotes(): List<NoteEntity> = notes.values.filter { it.syncStatus == SyncStatus.DIRTY || it.syncStatus == SyncStatus.COLOR_DIRTY }
         override suspend fun getPendingDeleteNotes(): List<NoteEntity> = notes.values.filter { it.syncStatus == SyncStatus.PENDING_DELETE }
         override suspend fun insert(note: NoteEntity): Long {
             insertGate?.await()

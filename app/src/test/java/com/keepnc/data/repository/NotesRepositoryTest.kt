@@ -254,33 +254,50 @@ class NotesRepositoryTest {
     }
 
     @Test
-    fun `synced color only changes latest server content and preserves other fields`() = runTest(testDispatcher) {
+    fun `offline color is stored as Markdown then merges with latest server text`() = runTest(testDispatcher) {
         fakeDao.notes[1L] = NoteEntity(id = 1L, serverId = 101L, title = "Old", content = "Cached old body", etag = "old", syncStatus = SyncStatus.SYNCED)
         fakeApi.remoteNotes.add(NoteDto(id = 101L, title = "Latest", content = "Latest server text", category = "Work", favorite = true, etag = "latest", modified = 10L))
-        assertTrue(repository.setSyncedCardAccent(1L, com.keepnc.data.settings.CardAccent.SAGE))
+        assertTrue(repository.setCardAccent(1L, com.keepnc.data.settings.CardAccent.SAGE))
+        assertEquals("Cached old body\n\n<!-- ncnotes:color=sage -->", fakeDao.notes[1L]?.content)
+        assertEquals(SyncStatus.COLOR_DIRTY, fakeDao.notes[1L]?.syncStatus)
+        assertEquals("Latest server text", fakeApi.remoteNotes.single().content)
+        assertTrue(repository.syncWithServer().isSuccess)
         val expected = "Latest server text\n\n<!-- ncnotes:color=sage -->"
         assertEquals(expected, fakeApi.remoteNotes.single().content)
         assertEquals("Work", fakeApi.remoteNotes.single().category)
         assertTrue(fakeApi.remoteNotes.single().favorite)
         assertEquals(expected, fakeDao.notes[1L]?.content)
-        assertTrue(repository.setSyncedCardAccent(1L, com.keepnc.data.settings.CardAccent.DEFAULT))
+        assertEquals(SyncStatus.SYNCED, fakeDao.notes[1L]?.syncStatus)
+        assertTrue(repository.setCardAccent(1L, com.keepnc.data.settings.CardAccent.DEFAULT))
+        assertTrue(repository.syncWithServer().isSuccess)
         assertEquals("Latest server text", fakeApi.remoteNotes.single().content)
     }
 
     @Test
-    fun `conditional color write fails safely on conflict and dirty notes`() = runTest(testDispatcher) {
+    fun `conditional color conflict keeps complete Markdown queued for retry`() = runTest(testDispatcher) {
         val local = NoteEntity(id = 1L, serverId = 101L, content = "Local text", syncStatus = SyncStatus.SYNCED)
         fakeDao.notes[1L] = local
         val remote = NoteDto(id = 101L, content = "Remote version", etag = "remote")
         fakeApi.remoteNotes.add(remote)
         fakeApi.rejectColorUpdate = true
-        assertFalse(repository.setSyncedCardAccent(1L, com.keepnc.data.settings.CardAccent.ROSE))
+        assertTrue(repository.setCardAccent(1L, com.keepnc.data.settings.CardAccent.ROSE))
+        assertTrue(repository.syncWithServer().isFailure)
         assertEquals(remote, fakeApi.remoteNotes.single())
-        assertEquals(local, fakeDao.notes[1L])
+        assertEquals(SyncStatus.COLOR_DIRTY, fakeDao.notes[1L]?.syncStatus)
+        assertEquals("Local text\n\n<!-- ncnotes:color=rose -->", fakeDao.notes[1L]?.content)
         fakeApi.rejectColorUpdate = false
-        fakeDao.notes[1L] = local.copy(syncStatus = SyncStatus.DIRTY)
-        assertFalse(repository.setSyncedCardAccent(1L, com.keepnc.data.settings.CardAccent.SAGE))
-        assertEquals(remote, fakeApi.remoteNotes.single())
+        assertTrue(repository.syncWithServer().isSuccess)
+        assertEquals("Remote version\n\n<!-- ncnotes:color=rose -->", fakeApi.remoteNotes.single().content)
+    }
+
+    @Test
+    fun `new offline note uploads complete markdown including color`() = runTest(testDispatcher) {
+        fakeDao.notes[1L] = NoteEntity(id = 1L, content = "Offline draft", syncStatus = SyncStatus.DIRTY)
+        assertTrue(repository.setCardAccent(1L, com.keepnc.data.settings.CardAccent.SKY))
+        assertEquals(SyncStatus.DIRTY, fakeDao.notes[1L]?.syncStatus)
+        assertTrue(repository.syncWithServer().isSuccess)
+        assertEquals("Offline draft\n\n<!-- ncnotes:color=sky -->", fakeApi.remoteNotes.single().content)
+        assertEquals(SyncStatus.SYNCED, fakeDao.notes[1L]?.syncStatus)
     }
 
     @Test
@@ -301,7 +318,7 @@ class NotesRepositoryTest {
         override suspend fun getNotesByServerId(serverId: Long): List<NoteEntity> = notes.values.filter { it.serverId == serverId }
         override suspend fun getNoteByServerId(serverId: Long): NoteEntity? = notes.values.find { it.serverId == serverId }
         override suspend fun getNoteById(id: Long): NoteEntity? = notes[id]
-        override suspend fun getDirtyNotes(): List<NoteEntity> = notes.values.filter { it.syncStatus == SyncStatus.DIRTY }
+        override suspend fun getDirtyNotes(): List<NoteEntity> = notes.values.filter { it.syncStatus == SyncStatus.DIRTY || it.syncStatus == SyncStatus.COLOR_DIRTY }
         override suspend fun getPendingDeleteNotes(): List<NoteEntity> = notes.values.filter { it.syncStatus == SyncStatus.PENDING_DELETE }
         override suspend fun insert(note: NoteEntity): Long {
             val newId = (notes.keys.maxOrNull() ?: 0L) + 1L

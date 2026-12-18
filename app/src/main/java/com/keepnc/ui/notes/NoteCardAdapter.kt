@@ -39,9 +39,7 @@ class NoteCardAdapter(
     private val onNoteClick: (NoteEntity) -> Unit,
     private val onNoteLongClick: (NoteEntity) -> Boolean,
     var cardFontSize: FontSizePreset = FontSizePreset.DEFAULT,
-    var cardStyle: CardStyle = CardStyle.DEFAULT,
-    var cardAccents: Map<Long, CardAccent> = emptyMap(),
-    var syncCardColors: Boolean = false
+    var cardStyle: CardStyle = CardStyle.DEFAULT
 ) : ListAdapter<NoteEntity, NoteCardAdapter.NoteViewHolder>(DiffCallback) {
 
     private var selectedIds: Set<Long> = emptySet()
@@ -134,16 +132,13 @@ class NoteCardAdapter(
 
             // Sync indicator dot — visible when the note has local unsaved changes
             binding.ivSyncIndicator.visibility =
-                if (note.syncStatus == SyncStatus.DIRTY ||
-                    note.syncStatus == SyncStatus.PENDING_DELETE
-                ) View.VISIBLE else View.GONE
+                if (note.syncStatus != SyncStatus.SYNCED) View.VISIBLE else View.GONE
 
             // Reset all visual properties on every bind (holders are recycled).
             val selected = note.id in selectedIds
             val dark = (card.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                 Configuration.UI_MODE_NIGHT_YES
-            val accent = if (syncCardColors) NoteColorMetadata.accent(note.content)
-                else cardAccents[note.id] ?: CardAccent.DEFAULT
+            val accent = NoteColorMetadata.accent(note.content)
             val customAccent = accent != CardAccent.DEFAULT && !selected
             val background = when {
                 selected -> MaterialColors.getColor(card, com.google.android.material.R.attr.colorSecondaryContainer)

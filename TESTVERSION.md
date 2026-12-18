@@ -1,4 +1,4 @@
-# KeepNotes Design Preview 0.2
+# KeepNotes Design Preview 0.3
 
 Experimenteller Designentwurf auf Basis von KeepNotes for Nextcloud 1.2.1, Upstream-Commit
 `017df7ef0bfba410da1f50db2b006197470a6e2f` (17.12.2026).
@@ -21,9 +21,8 @@ Dieses Projekt ist nicht mit dem offiziellen Entwickler verbunden. Der Status vo
 - Einstellungen → Darstellung → Kacheldesign: Weich (Standard), Kontur, Kompakt oder Klassisch.
 - Notiz im Board lange antippen, optional weitere markieren; in der Toolbar oder im Überlaufmenü „Notizfarbe“ auswählen.
 - Die sieben Farboptionen zeigen eine Vorschau in der aktuellen Hell-/Dunkel-Darstellung.
-- Standardmäßig bleiben Farben und Kacheldesign lokal in SharedPreferences. Beim Abmelden/Kontowechsel werden lokale Notizfarben entfernt.
-- Optional: Einstellungen → Darstellung → **Notizfarben synchronisieren (experimentell)**. Die Farbe wird aus dem letzten eigenständigen Kommentar `<!-- ncnotes:color=sage -->` der Markdown-Datei gelesen. Der Kommentar erscheint nicht in der App-Vorschau bzw. im Editor und bleibt bei normalen Text-/Checklistenänderungen erhalten. Nur neue Farbauswahlen schreiben Metadaten; alte lokale Farben werden nicht automatisch exportiert. Bei Standardfarbe wird das Metadatum wieder entfernt. Andere Markdown-Clients können den Kommentar beim Speichern entfernen. Das muss mit dem jeweiligen Nextcloud-Rich-Text-Editor getestet werden.
-- Synchrone Farbänderungen benötigen eine Verbindung, eine bereits synchronisierte, nicht leere, schreibbare Notiz und die Notes API 1.2 (ETag/If-Match). Die App fordert den neuesten Serverinhalt an und sendet nur `content` mit If-Match. Bei HTTP 412 oder sonstigem Fehler wird nicht ohne Prüfung weitergeschrieben. Lokale Farbänderungen sind auch offline verfügbar, wenn die Option deaktiviert ist.
+- Das Kacheldesign bleibt eine lokale App-Einstellung. **Notizfarben werden immer als Bestandteil des vollständigen Markdown-Dokuments synchronisiert**. Die Farbe wird aus dem letzten eigenständigen Kommentar `<!-- ncnotes:color=sage -->` gelesen und bei Standardfarbe entfernt. Die App blendet den Kommentar im Editor und in der Vorschau aus, behält ihn aber bei normalen Text-/Checklistenänderungen bei. Die Nextcloud-Instanz muss den Farbwert nicht interpretieren; sie speichert die Markdown-Datei. Andere Markdown-Clients können den Kommentar beim Speichern entfernen.
+- Auch offline geänderte Farben werden im vollständigen Markdown in Room gespeichert und für die nächste Synchronisation vorgemerkt. Neue und anderweitig bearbeitete Notizen werden als vollständiger Inhalt mitsamt Farbe übertragen. Für reine Farbänderungen an bereits synchronisierten Notizen wird der aktuelle Serverinhalt gelesen und mit geändertem Kommentar als vollständiges `content`-Feld per If-Match geschrieben (Notes API 1.2). Bei Konflikten, fehlender Verbindung oder Schreibschutz bleibt die Änderung vorgemerkt und die App markiert sie als nicht synchronisiert. Die allgemeine Konfliktbehandlung für gleichzeitige Textänderungen stammt weiterhin aus dem Upstream-Projekt.
 - Bei einem unvollständigen Markdown-Codeblock wird eine neue Farbspeicherung verweigert, weil der Metadaten-Kommentar sonst als Inhalt interpretiert werden könnte. Der bestehende Kommentar bleibt bei normalen Textänderungen erhalten; ein unvollständiger Codeblock kann ihn bis zur Korrektur sichtbar machen.
 - Durch die neue permanente Suchleiste suchst du ohne zuvor ein Menüsymbol anzutippen. Die bestehende serverunabhängige Suche bleibt erhalten.
 - Die Checklisten haben in modernen Stilen weniger vertikalen Textabstand, bei weiterhin mindestens 48 dp Zeilenhöhe.
@@ -38,11 +37,11 @@ Dieses Projekt ist nicht mit dem offiziellen Entwickler verbunden. Der Status vo
 6. Suche nach Text, Löschen der Suche, Zurück aus Editor, Kategorien und Favoriten testen.
 7. Mehrfachauswahl, Löschdialog, Checklisten-Abhaken, Drag-and-drop der Checklistenpunkte und Einrückung prüfen.
 8. Logout und Login: lokale Farbdaten dürfen nicht dem neuen Konto zugeordnet werden.
-9. Experimentelle Farbsynchronisation einschalten, eine bereits synchronisierte Testnotiz einfärben; Markdown-Datei am Server öffnen und genau einen Kommentar kontrollieren. Auf einem zweiten Gerät synchronisieren und dieselbe Farbe prüfen. Notiz in beiden Clients bearbeiten und überprüfen, ob der Kommentar erhalten bleibt. Standardfarbe wählen und kontrollieren, dass ausschließlich der Kommentar entfernt wird.
-10. Bei Flugmodus, schreibgeschützter Freigabe und einer konkurrierenden Serveränderung muss eine Farbänderung sicher abgelehnt werden.
+9. Eine bereits synchronisierte Testnotiz einfärben; Markdown-Datei am Server öffnen und genau einen Kommentar kontrollieren. Auf einem zweiten Gerät synchronisieren und dieselbe Farbe prüfen. Notiz in beiden Clients bearbeiten und überprüfen, ob der Kommentar erhalten bleibt. Standardfarbe wählen und kontrollieren, dass ausschließlich der Kommentar entfernt wird.
+10. Im Flugmodus neue und vorhandene Notizen einfärben, App neu starten und danach online synchronisieren. Bei einer konkurrierenden Serveränderung soll der jüngste Servertext erhalten bleiben. Bei nicht auflösbaren Konflikten oder einer schreibgeschützten Freigabe bleibt die Farbe zur Synchronisation vorgemerkt.
 
 Hinweis: GitHub Actions erzeugt standardmäßig einen temporären Debug-Schlüssel; spätere Debug-APKs können dadurch eine andere Signatur haben. Dann muss die Preview-App vor einer Neuinstallation ggf. deinstalliert werden (lokale Daten vorher sichern bzw. synchronisieren).
 
-Die Android-Unit-Tests wurden um Persistenz-, Markdown-Roundtrip- und konfliktgeschützte Metadaten-Tests erweitert. Android-Build und Funktionstests waren in der Arbeitsumgebung nicht möglich (kein Android-SDK und der Gradle-Download ist gesperrt). Die statische Prüfung prüft XML, Ressourcenverweise und Farbkontraste; sie ersetzt keine Geräteprüfung.
+Die Android-Unit-Tests umfassen Persistenz-, Markdown-Roundtrip-, Offline-Farbänderungs- und konfliktgeschützte Metadaten-Tests. Der Build-Status der jeweiligen Version steht in GitHub Actions. Geräte- und Nextcloud-Integrationstests stehen aus.
 
-Der separate Upstream-Patch `KeepNotes-Design-v0.2.patch` enthält nur die Designänderungen und keine Preview-Paketkennung oder CI-Konfiguration. Er ist für den genannten Upstream-Commit erstellt.
+Der Branch `design-preview` enthält auch die separate Preview-Paketkennung und CI-Konfiguration.

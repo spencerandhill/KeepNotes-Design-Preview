@@ -167,7 +167,6 @@
     <string name="card_style_compact">Compact</string>
     <string name="card_style_classic">Classic</string>
     <string name="action_card_accent">Note color</string>
-    <string name="card_accent_local_title">Note color (this device only)</string>
     <string name="card_accent_default">Default</string>
     <string name="card_accent_sage">Sage</string>
     <string name="card_accent_sky">Sky</string>
@@ -175,9 +174,7 @@
     <string name="card_accent_rose">Rose</string>
     <string name="card_accent_lavender">Lavender</string>
     <string name="card_accent_aqua">Aqua</string>
-    <string name="settings_sync_card_colors_title">Sync note colors (experimental)</string>
-    <string name="settings_sync_card_colors_desc">Stores chosen colors as Markdown comments. Only new color selections on synced notes are uploaded; other editors may remove the comments.</string>
     <string name="card_accent_sync_title">Note color (synced via Markdown)</string>
     <string name="card_accent_sync_progress">Saving note colors…</string>
-    <string name="card_accent_sync_failed">Could not safely save %1$d note color(s). Sync notes, check the connection, and try again.</string>
+    <string name="card_accent_sync_failed">Could not save %1$d note color(s). Check the note content and try again.</string>
 </resources>

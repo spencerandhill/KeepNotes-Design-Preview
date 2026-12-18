@@ -143,49 +143,60 @@ class NotesRepository @Inject constructor(
     }
 
     /**
-     * Explicit, online-only experimental metadata change. GET the latest server version,
-     * PUT only the content with If-Match, and never send stale cached note text.
-     * Unsynced/dirty, read-only and unversioned notes are refused instead of risking data loss.
+     * Store the entire Markdown document in Room immediately, including its color marker.
+     * A color-only change has its own persistent queue state so a later server sync merges
+     * the marker with the latest remote body rather than overwriting text changed elsewhere.
+     * Existing unsynced text edits remain DIRTY and are uploaded in their entirety.
      */
-    suspend fun setSyncedCardAccent(id: Long, accent: CardAccent): Boolean = withContext(ioDispatcher) {
+    suspend fun setCardAccent(id: Long, accent: CardAccent): Boolean = withContext(ioDispatcher) {
         syncMutex.withLock {
-            try {
-                val local = noteDao.getNoteById(id) ?: return@withLock false
-                val serverId = local.serverId ?: return@withLock false
-                if (local.syncStatus != SyncStatus.SYNCED) return@withLock false
-                // /settings was introduced in Notes API 1.2, as was If-Match.
-                notesApi.getSettings()
-                val remote = notesApi.getNote(serverId)
-                if (remote.readonly || remote.etag.isNullOrBlank() || remote.content == null) return@withLock false
-                val updated = NoteColorMetadata.withAccent(remote.content, accent) ?: return@withLock false
-                val result = if (updated == remote.content) remote else {
-                    notesApi.updateNoteContent(serverId, remote.etag, NoteContentUpdateRequest(updated))
-                }
-                // A server refusing or stripping the metadata is not reported as success.
-                val savedContent = result.content ?: return@withLock false
-                val savedParts = NoteColorMetadata.split(savedContent)
-                val expectedKey = if (accent == CardAccent.DEFAULT) null else accent.key
-                if (savedParts.key != expectedKey || savedParts.body != NoteColorMetadata.split(updated).body) return@withLock false
-                // Do not replace local unsaved edits if the user made them while the HTTP call ran.
-                val latest = noteDao.getNoteById(id) ?: return@withLock false
-                if (latest != local) return@withLock false
-                noteDao.update(local.copy(
-                    title = result.title ?: local.title,
-                    content = savedContent,
-                    category = result.category ?: local.category,
-                    favorite = result.favorite,
-                    etag = result.etag ?: local.etag,
-                    modified = result.modified,
-                    syncStatus = SyncStatus.SYNCED
-                ))
-                true
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // HTTP 412, network outage etc.: no unsafe fallback PUT.
-                false
-            }
+            val local = noteDao.getNoteById(id) ?: return@withLock false
+            if (local.syncStatus == SyncStatus.PENDING_DELETE) return@withLock false
+            val updated = NoteColorMetadata.withAccent(local.content, accent) ?: return@withLock false
+            if (updated == local.content) return@withLock true
+            val status = if (local.serverId == null || local.syncStatus == SyncStatus.DIRTY)
+                SyncStatus.DIRTY else SyncStatus.COLOR_DIRTY
+            noteDao.update(local.copy(content = updated, syncStatus = status))
+            true
         }
+    }
+
+    /** Push the entire latest Markdown content with only the color marker changed. */
+    private suspend fun pushColorChange(local: NoteEntity) {
+        val serverId = local.serverId ?: error("Missing server ID for queued color change")
+        val accent = NoteColorMetadata.accent(local.content)
+        // /settings was introduced in Notes API 1.2, as was If-Match.
+        notesApi.getSettings()
+        val remote = notesApi.getNote(serverId)
+        val etag = remote.etag?.takeIf { it.isNotBlank() } ?: error("Missing ETag")
+        val remoteContent = remote.content ?: error("Server omitted note content")
+        check(!remote.readonly) { "Cannot update a read-only note" }
+        val updated = NoteColorMetadata.withAccent(remoteContent, accent)
+            ?: error("Cannot safely append the color marker")
+        val result = if (updated == remoteContent) remote else {
+            notesApi.updateNoteContent(serverId, etag, NoteContentUpdateRequest(updated))
+        }
+        val savedContent = result.content ?: error("Server omitted note content")
+        val savedParts = NoteColorMetadata.split(savedContent)
+        val expectedKey = if (accent == CardAccent.DEFAULT) null else accent.key
+        check(savedParts.key == expectedKey && savedParts.body == NoteColorMetadata.split(updated).body) {
+            "Server did not preserve the Markdown document"
+        }
+        val latest = noteDao.getNoteById(local.id) ?: return
+        if (latest != local) {
+            // An ordinary editor save or deletion happened while the request was in flight.
+            resyncRequested.set(true)
+            return
+        }
+        noteDao.update(local.copy(
+            title = result.title ?: local.title,
+            content = savedContent,
+            category = result.category ?: local.category,
+            favorite = result.favorite,
+            etag = result.etag ?: local.etag,
+            modified = result.modified,
+            syncStatus = SyncStatus.SYNCED
+        ))
     }
 
     /**
@@ -225,8 +236,13 @@ class NotesRepository @Inject constructor(
                     // Step 1: Push dirty notes
                     val dirtyNotes = noteDao.getDirtyNotes()
                     Log.d(tag, "Pushing ${dirtyNotes.size} dirty notes...")
+                    var colorSyncFailed = false
                     for (note in dirtyNotes) {
                         try {
+                            if (note.syncStatus == SyncStatus.COLOR_DIRTY) {
+                                pushColorChange(note)
+                                continue
+                            }
                             if (note.serverId == null) {
                                 // New note: create on server
                                 val dto = notesApi.createNote(
@@ -242,7 +258,10 @@ class NotesRepository @Inject constructor(
                                 reconcilePushedNote(pushedSnapshot = note, dto = dto, wasCreatedOnServer = false)
                             }
                         } catch (e: HttpException) {
-                            if (e.code() == 404 && note.serverId != null) {
+                            if (note.syncStatus == SyncStatus.COLOR_DIRTY) {
+                                colorSyncFailed = true
+                                Log.w(tag, "Color change remains queued for note ${note.id}: ${e.message}")
+                            } else if (e.code() == 404 && note.serverId != null) {
                                 // Note was deleted on server while we had local edits. Re-create on server
                                 val dto = notesApi.createNote(
                                     NoteCreateRequest(note.title, note.content, note.category, note.favorite)
@@ -251,7 +270,10 @@ class NotesRepository @Inject constructor(
                             } else {
                                 Log.e(tag, "Failed to push note ${note.id}: ${e.message}")
                             }
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (e: Exception) {
+                            if (note.syncStatus == SyncStatus.COLOR_DIRTY) colorSyncFailed = true
                             Log.e(tag, "Failed to push note ${note.id}: ${e.message}")
                         }
                     }
@@ -347,6 +369,7 @@ class NotesRepository @Inject constructor(
                         Log.w(tag, "Failed to refresh Nextcloud Notes settings: ${e.message}")
                     }
 
+                    check(!colorSyncFailed) { "One or more note color changes are still queued" }
                     Log.d(tag, "Sync completed successfully.")
                     Unit
                 }.onFailure { e ->
@@ -394,7 +417,6 @@ class NotesRepository @Inject constructor(
         syncMutex.withLock {
             noteDao.clearAll()
             settingsStorage.setNotesPath(null)
-            settingsStorage.clearCardAccents()
         }
     }
 
@@ -464,6 +486,12 @@ class NotesRepository @Inject constructor(
                     )
                 )
                 resyncRequested.set(true)
+            }
+            NoteColorMetadata.split(pushedSnapshot.content).key != null &&
+                NoteColorMetadata.split(pushedSnapshot.content).key != NoteColorMetadata.split(dto.content.orEmpty()).key -> {
+                // Keep the full local document queued if the server fails to preserve its marker.
+                noteDao.update(latest.copy(serverId = dto.id, etag = dto.etag, syncStatus = SyncStatus.DIRTY))
+                Log.w(tag, "Markdown color metadata was not preserved by the server")
             }
             else -> {
                 noteDao.update(

@@ -3,7 +3,7 @@ package com.keepnc.data.settings
 import androidx.annotation.StringRes
 import com.keepnc.R
 
-/** Explicit per-note presentation color, stored locally or in opt-in Markdown metadata. */
+/** Explicit per-note presentation color, stored in Markdown metadata. */
 enum class CardAccent(
     val key: String,
     @StringRes val labelRes: Int,

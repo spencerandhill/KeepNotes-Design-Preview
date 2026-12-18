@@ -110,8 +110,9 @@ class NotesViewModel @Inject constructor(
     }
 
     suspend fun setSyncedCardAccent(ids: Set<Long>, accent: CardAccent): Set<Long> {
-        val failed = ids.filterNot { repository.setSyncedCardAccent(it, accent) }.toSet()
+        val failed = ids.filterNot { repository.setCardAccent(it, accent) }.toSet()
         _selectedNoteIds.value = failed
+        repository.triggerBackgroundSync()
         return failed
     }
 

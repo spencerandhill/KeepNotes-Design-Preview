@@ -4,7 +4,7 @@ import org.commonmark.node.HtmlBlock
 import org.commonmark.parser.Parser
 
 /**
- * Optional, interoperable card-color metadata. Only a terminal standalone HTML comment
+ * Interoperable card-color metadata. Only a terminal standalone HTML comment
  * in a top-level Markdown block is reserved; never consume examples inside fenced code.
  * Unknown well-formed keys are preserved during ordinary edits for forward compatibility.
  */
@@ -35,7 +35,7 @@ object NoteColorMetadata {
         return result.takeIf { split(it).key == accent.key && split(it).body == body }
     }
 
-    /** Editor text excludes metadata. Keep it even if color synchronization is turned off. */
+    /** Editor text excludes metadata. Keep it as part of the Markdown document. */
     fun preserveForEdit(previous: String, edited: String): String {
         val previousKey = split(previous).key ?: return edited
         val editedParts = split(edited)

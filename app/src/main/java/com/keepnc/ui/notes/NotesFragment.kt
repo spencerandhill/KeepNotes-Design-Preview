@@ -127,9 +127,7 @@ class NotesFragment : Fragment() {
                 true
             },
             cardFontSize = settingsStorage.getCardFontSize(),
-            cardStyle = settingsStorage.getCardStyle(),
-            cardAccents = settingsStorage.cardAccents.value,
-            syncCardColors = settingsStorage.syncCardColors.value
+            cardStyle = settingsStorage.getCardStyle()
         )
 
         binding.recyclerView.layoutManager = StaggeredGridLayoutManager(
@@ -237,25 +235,9 @@ class NotesFragment : Fragment() {
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
-                    settingsStorage.syncCardColors.collect { sync ->
-                        if (adapter.syncCardColors != sync) {
-                            adapter.syncCardColors = sync
-                            adapter.notifyDataSetChanged()
-                        }
-                    }
-                }
-                launch {
                     settingsStorage.cardStyle.collect { style ->
                         if (adapter.cardStyle != style) {
                             adapter.cardStyle = style
-                            adapter.notifyDataSetChanged()
-                        }
-                    }
-                }
-                launch {
-                    settingsStorage.cardAccents.collect { accents ->
-                        if (adapter.cardAccents != accents) {
-                            adapter.cardAccents = accents
                             adapter.notifyDataSetChanged()
                         }
                     }
@@ -319,15 +301,13 @@ class NotesFragment : Fragment() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(4), dp(20), dp(4))
         }
-        val sync = settingsStorage.syncCardColors.value
         val selected = ids.map { id ->
-            if (sync) adapter.currentList.firstOrNull { it.id == id }?.let { NoteColorMetadata.accent(it.content) }
+            adapter.currentList.firstOrNull { it.id == id }?.let { NoteColorMetadata.accent(it.content) }
                 ?: CardAccent.DEFAULT
-            else settingsStorage.cardAccents.value[id] ?: CardAccent.DEFAULT
         }.distinct().singleOrNull()
         val scroll = ScrollView(context).apply { addView(list) }
         val dialog = MaterialAlertDialogBuilder(context)
-            .setTitle(if (sync) R.string.card_accent_sync_title else R.string.card_accent_local_title)
+            .setTitle(R.string.card_accent_sync_title)
             .setView(scroll)
             .setNegativeButton(R.string.cancel, null)
             .create()
@@ -351,11 +331,7 @@ class NotesFragment : Fragment() {
                 }
                 setOnClickListener {
                     dialog.dismiss()
-                    if (sync) applySyncedAccent(ids, accent)
-                    else {
-                        settingsStorage.setCardAccent(ids, accent)
-                        viewModel.clearSelection()
-                    }
+                    applySyncedAccent(ids, accent)
                 }
             }
             list.addView(option, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,

@@ -167,7 +167,6 @@
     <string name="card_style_compact">Kompakt</string>
     <string name="card_style_classic">Klassisch</string>
     <string name="action_card_accent">Notizfarbe</string>
-    <string name="card_accent_local_title">Notizfarbe (nur dieses Gerät)</string>
     <string name="card_accent_default">Standard</string>
     <string name="card_accent_sage">Salbei</string>
     <string name="card_accent_sky">Himmelblau</string>
@@ -175,9 +174,7 @@
     <string name="card_accent_rose">Rosé</string>
     <string name="card_accent_lavender">Lavendel</string>
     <string name="card_accent_aqua">Türkis</string>
-    <string name="settings_sync_card_colors_title">Notizfarben synchronisieren (experimentell)</string>
-    <string name="settings_sync_card_colors_desc">Speichert gewählte Farben als Markdown-Kommentar. Nur neue Farbauswahlen bei synchronisierten Notizen werden übertragen; andere Editoren könnten den Kommentar entfernen.</string>
     <string name="card_accent_sync_title">Notizfarbe (über Markdown synchronisiert)</string>
     <string name="card_accent_sync_progress">Notizfarben werden gespeichert…</string>
-    <string name="card_accent_sync_failed">%1$d Notizfarbe(n) konnten nicht sicher gespeichert werden. Notizen synchronisieren, Verbindung prüfen und erneut versuchen.</string>
+    <string name="card_accent_sync_failed">%1$d Notizfarbe(n) konnten nicht gespeichert werden. Prüfe den Notizinhalt und versuche es erneut.</string>
 </resources>
