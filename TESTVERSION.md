@@ -1,9 +1,9 @@
 # KeepNotes Design Preview 0.2
 
-Privater Designentwurf auf Basis von KeepNotes for Nextcloud 1.2.1, Upstream-Commit
+Experimenteller Designentwurf auf Basis von KeepNotes for Nextcloud 1.2.1, Upstream-Commit
 `017df7ef0bfba410da1f50db2b006197470a6e2f` (17.12.2026).
 Quellprojekt: https://github.com/maelst-dev/KeepNotes-for-Nextcloud (Apache-2.0, siehe LICENSE).
-Dieses Projekt ist nicht mit dem offiziellen Entwickler verbunden und noch nicht als APK gebaut oder getestet worden.
+Dieses Projekt ist nicht mit dem offiziellen Entwickler verbunden. Der Status von APK-Build und Unit-Tests ist in GitHub Actions ersichtlich; Geräte- und Nextcloud-Integrationstests stehen noch aus.
 
 ## Bauen und installieren
 
