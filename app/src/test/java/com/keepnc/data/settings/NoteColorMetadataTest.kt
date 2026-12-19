@@ -33,4 +33,30 @@ class NoteColorMetadataTest {
         assertNull(NoteColorMetadata.withAccent("   ", CardAccent.SAGE))
         assertEquals("Text", NoteColorMetadata.withAccent("Text", CardAccent.DEFAULT))
     }
+
+    @Test fun `color and order are independent invisible markers and survive editing`() {
+        val body = "# Title\n\n- [ ] Task\n"
+        val placement = BoardPlacement(false, 1, setOf(101L,102L,103L))
+        val colored = NoteColorMetadata.withAccent(body, CardAccent.SAGE)!!
+        val both = NoteColorMetadata.withOrder(colored, placement.encode())!!
+        assertEquals(body, NoteColorMetadata.split(both).body)
+        assertEquals(CardAccent.SAGE, NoteColorMetadata.accent(both))
+        assertEquals(placement, NoteColorMetadata.placement(both))
+        val edited = NoteColorMetadata.preserveForEdit(both, "Changed")
+        assertEquals("Changed", NoteColorMetadata.split(edited).body)
+        assertEquals(placement, NoteColorMetadata.placement(edited))
+        assertEquals(CardAccent.SAGE, NoteColorMetadata.accent(edited))
+        val resetOrder = NoteColorMetadata.withOrder(both, null)!!
+        assertEquals(colored, resetOrder)
+        val resetColor = NoteColorMetadata.withAccent(both, CardAccent.DEFAULT)!!
+        assertEquals(placement, NoteColorMetadata.placement(resetColor))
+        assertEquals(body, NoteColorMetadata.withOrder(resetColor, null))
+    }
+
+    @Test fun `order examples inside fenced code remain ordinary content`() {
+        val text = "Example\n\n```\n\n<!-- ncnotes:order=v1:o:0:1,2 -->"
+        assertNull(NoteColorMetadata.placement(text))
+        assertEquals(text, NoteColorMetadata.split(text).body)
+        assertNull(NoteColorMetadata.withOrder(text, "v1:o:1:1,2"))
+    }
 }

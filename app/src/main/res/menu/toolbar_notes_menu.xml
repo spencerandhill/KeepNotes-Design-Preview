@@ -9,6 +9,12 @@
         app:showAsAction="ifRoom" />
 
     <item
+        android:id="@+id/action_board_order"
+        android:title="@string/board_sort"
+        android:icon="@drawable/ic_drag_handle"
+        app:showAsAction="ifRoom" />
+
+    <item
         android:id="@+id/action_card_accent"
         android:title="@string/action_card_accent"
         android:icon="@drawable/ic_palette"

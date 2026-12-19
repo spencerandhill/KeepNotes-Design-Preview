@@ -178,4 +178,14 @@
     <string name="card_accent_sync_title">Notizfarbe (über Markdown synchronisiert)</string>
     <string name="card_accent_sync_progress">Notizfarben werden gespeichert…</string>
     <string name="card_accent_sync_failed">%1$d Notizfarbe(n) konnten nicht gespeichert werden. Prüfe den Notizinhalt und versuche es erneut.</string>
+    <string name="board_sort">Notizen sortieren</string>
+    <string name="board_sort_done">Sortieren beenden</string>
+    <string name="board_sort_hint">Kachel gedrückt halten und ziehen. Antippen: Position eingeben oder zurücksetzen.</string>
+    <string name="board_move_card">Notiz verschieben</string>
+    <string name="board_position">Notizposition</string>
+    <string name="board_position_hint">Gib eine Position von 1 bis %1$d ein.</string>
+    <string name="board_reset_position">Position zurücksetzen</string>
+    <string name="board_position_unchanged">Position unverändert. Wähle einen freien Platz.</string>
+    <string name="board_position_needs_sync">Synchronisiere neue Notizen zuerst. Maximal 3000 Notizen pro Bereich.</string>
+    <string name="board_position_invalid">Position konnte nicht sicher gespeichert werden. Prüfe den Notizinhalt.</string>
 </resources>

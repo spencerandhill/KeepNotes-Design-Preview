@@ -34,7 +34,7 @@
             android:ellipsize="end"
             app:layout_constraintTop_toTopOf="parent"
             app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintEnd_toStartOf="@id/iv_favorite" />
+            app:layout_constraintEnd_toStartOf="@id/iv_drag_handle" />
 
         <!-- Favorite / pin star icon (top-right corner) -->
         <ImageView
@@ -46,12 +46,23 @@
             app:layout_constraintTop_toTopOf="parent"
             app:layout_constraintEnd_toEndOf="parent" />
 
+        <ImageView
+            android:id="@+id/iv_drag_handle"
+            android:layout_width="24dp"
+            android:layout_height="32dp"
+            android:layout_marginEnd="4dp"
+            android:src="@drawable/ic_drag_handle"
+            android:contentDescription="@string/board_move_card"
+            android:visibility="gone"
+            app:layout_constraintTop_toTopOf="parent"
+            app:layout_constraintEnd_toStartOf="@id/iv_favorite" />
+
         <androidx.constraintlayout.widget.Barrier
             android:id="@+id/header_bottom"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             app:barrierDirection="bottom"
-            app:constraint_referenced_ids="tv_title,iv_favorite" />
+            app:constraint_referenced_ids="tv_title,iv_favorite,iv_drag_handle" />
 
         <!-- Content excerpt rendered with Markwon — hidden when blank -->
         <TextView

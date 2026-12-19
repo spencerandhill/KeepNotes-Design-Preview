@@ -4,6 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.keepnc.data.repository.NotesRepository
 import com.keepnc.data.settings.CardAccent
+import com.keepnc.data.settings.BoardOrdering
+import com.keepnc.data.settings.NoteColorMetadata
+import com.keepnc.data.repository.BoardOrderResult
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -45,11 +48,18 @@ class NotesViewModel @Inject constructor(
     @OptIn(ExperimentalCoroutinesApi::class)
     val uiState: StateFlow<NotesUiState> = _filter
         .flatMapLatest { filter ->
-            when (filter) {
-                is NotesFilter.All -> repository.getAllNotes()
-                is NotesFilter.Favorites -> repository.getFavorites()
-                is NotesFilter.ByCategory -> repository.getNotesByCategory(filter.category)
-                is NotesFilter.Search -> repository.searchNotes(filter.query)
+            // Order the full board BEFORE filtering. A category/search must not recalculate
+            // reservations using just a subset of the notes.
+            repository.getAllNotes().map { all ->
+                BoardOrdering.sort(all).filter { note ->
+                    when (filter) {
+                        is NotesFilter.All -> true
+                        is NotesFilter.Favorites -> note.favorite
+                        is NotesFilter.ByCategory -> note.category == filter.category
+                        is NotesFilter.Search -> note.title.contains(filter.query, ignoreCase = true) ||
+                            NoteColorMetadata.split(note.content).body.contains(filter.query, ignoreCase = true)
+                    }
+                }
             }
         }
         .map { notes ->
@@ -127,6 +137,19 @@ class NotesViewModel @Inject constructor(
         _selectedNoteIds.value = failed
         repository.triggerBackgroundSync()
         return failed
+    }
+
+    suspend fun moveBoardNote(from: Long, to: Long, after: Boolean): BoardOrderResult =
+        repository.moveBoardNote(from, to, after).also { syncBoardChange(it) }
+
+    suspend fun setBoardPosition(id: Long, slot: Int): BoardOrderResult =
+        repository.setBoardPosition(id, slot).also { syncBoardChange(it) }
+
+    suspend fun resetBoardPosition(id: Long): BoardOrderResult =
+        repository.resetBoardPosition(id).also { syncBoardChange(it) }
+
+    private fun syncBoardChange(result: BoardOrderResult) {
+        if (result == BoardOrderResult.SAVED) repository.triggerBackgroundSync()
     }
 
     fun clearSelection() {

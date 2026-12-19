@@ -178,4 +178,14 @@
     <string name="card_accent_sync_title">Couleur de la note (synchronisée)</string>
     <string name="card_accent_sync_progress">Enregistrement des couleurs…</string>
     <string name="card_accent_sync_failed">Impossible d’enregistrer %1$d couleur(s). Vérifiez le contenu des notes et réessayez.</string>
+    <string name="board_sort">Trier les notes</string>
+    <string name="board_sort_done">Terminer le tri</string>
+    <string name="board_sort_hint">Maintenez et faites glisser une carte ; touchez pour saisir ou réinitialiser sa position.</string>
+    <string name="board_move_card">Déplacer la note</string>
+    <string name="board_position">Position de la note</string>
+    <string name="board_position_hint">Saisissez une position de 1 à %1$d.</string>
+    <string name="board_reset_position">Réinitialiser la position</string>
+    <string name="board_position_unchanged">Position inchangée. Choisissez une place libre.</string>
+    <string name="board_position_needs_sync">Synchronisez les nouvelles notes. Maximum 3000 notes par section.</string>
+    <string name="board_position_invalid">Impossible d’enregistrer la position. Vérifiez le contenu.</string>
 </resources>

@@ -4,47 +4,69 @@ import org.commonmark.node.HtmlBlock
 import org.commonmark.parser.Parser
 
 /**
- * Interoperable card-color metadata. Only a terminal standalone HTML comment
- * in a top-level Markdown block is reserved; never consume examples inside fenced code.
- * Unknown well-formed keys are preserved during ordinary edits for forward compatibility.
+ * Reserved terminal standalone HTML comments. Existing color-only documents remain compatible.
+ * Only recognized top-level comments at the end of the document are consumed. Other Markdown,
+ * including examples in fenced code, is never interpreted as application metadata.
  */
 object NoteColorMetadata {
-    private val suffix = Regex("(?:\\r?\\n){2}<!-- ncnotes:color=([a-z0-9_-]{1,32}) -->[ \\t]*(?:\\r?\\n)*\\z")
+    private val suffix = Regex("(?:\\r?\\n){2}<!-- ncnotes:(color|order)=([a-z0-9_:,.-]{1,65000}) -->[ \\t]*(?:\\r?\\n)*\\z")
+    private val colorKey = Regex("[a-z0-9_-]{1,32}")
     private val parser = Parser.builder().build()
-
-    data class Parts(val body: String, val key: String?)
+    data class Parts(val body: String, val key: String?, val order: String? = null)
 
     fun split(content: String): Parts {
-        val match = suffix.find(content) ?: return Parts(content, null)
-        val key = match.groupValues[1]
-        val last = parser.parse(content).lastChild as? HtmlBlock ?: return Parts(content, null)
-        if (last.literal.trim() != marker(key)) return Parts(content, null)
-        return Parts(content.substring(0, match.range.first), key)
+        var body = content
+        var key: String? = null
+        var order: String? = null
+        repeat(2) {
+            val match = suffix.find(body) ?: return Parts(body, key, order)
+            val (type, value) = match.destructured
+            if (type == "color" && (key != null || !colorKey.matches(value))) return Parts(body, key, order)
+            if (type == "order" && (order != null || !value.startsWith("v"))) return Parts(body, key, order)
+            val last = parser.parse(body).lastChild as? HtmlBlock ?: return Parts(body, key, order)
+            if (last.literal.trim() != marker(type, value)) return Parts(body, key, order)
+            if (type == "color") key = value else order = value
+            body = body.substring(0, match.range.first)
+        }
+        return Parts(body, key, order)
     }
 
     fun accent(content: String): CardAccent = CardAccent.fromKey(split(content).key)
+    fun placement(content: String): BoardPlacement? = BoardPlacement.decode(split(content).order)
 
-    /** Never rewrites any visible content. A non-renderable marker is rejected. */
-    fun withAccent(content: String, accent: CardAccent): String? {
-        val (body, existing) = split(content)
-        if (accent == CardAccent.DEFAULT) return if (existing == null) content else body
-        if (existing == accent.key) return content
-        // An empty note has no meaningful body and must not be renamed by a metadata line.
-        if (body.isBlank()) return null
-        val result = append(body, accent.key)
-        return result.takeIf { split(it).key == accent.key && split(it).body == body }
+    fun withAccent(content: String, accent: CardAccent): String? =
+        withColorKey(content, accent.key.takeUnless { accent == CardAccent.DEFAULT })
+
+    fun withColorKey(content: String, key: String?): String? {
+        val parts = split(content)
+        return if (parts.key == key) content else replace(parts.copy(key = key))
     }
 
-    /** Editor text excludes metadata. Keep it as part of the Markdown document. */
+    fun withOrder(content: String, order: String?): String? {
+        val parts = split(content)
+        return if (parts.order == order) content else replace(parts.copy(order = order))
+    }
+
+    private fun replace(parts: Parts): String? {
+        if (parts.body.isBlank() && (parts.key != null || parts.order != null)) return null
+        val result = append(parts)
+        return result.takeIf { split(it) == parts }
+    }
+
+    /** Normal editor changes retain both independent metadata fields, including unknown values. */
     fun preserveForEdit(previous: String, edited: String): String {
-        val previousKey = split(previous).key ?: return edited
-        val editedParts = split(edited)
-        if (editedParts.key == previousKey) return edited
-        // Do not discard arbitrary user text. If an edit contains an unfinished Markdown block,
-        // retain the raw line at the end; it becomes recognized again when the block is closed.
-        return append(editedParts.body, previousKey)
+        val old = split(previous)
+        if (old.key == null && old.order == null) return edited
+        val current = split(edited)
+        val preserved = current.copy(key = old.key ?: current.key, order = old.order ?: current.order)
+        return if (preserved == current) edited else append(preserved)
     }
 
-    private fun append(body: String, key: String): String = body + "\n\n" + marker(key)
-    private fun marker(key: String): String = "<!-- ncnotes:color=$key -->"
+    private fun append(parts: Parts): String = buildString {
+        append(parts.body)
+        parts.key?.let { append("\n\n"); append(marker("color", it)) }
+        parts.order?.let { append("\n\n"); append(marker("order", it)) }
+    }
+
+    private fun marker(type: String, value: String) = "<!-- ncnotes:$type=$value -->"
 }

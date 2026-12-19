@@ -50,9 +50,12 @@ data class NoteUpdateRequest(
     @SerializedName("favorite") val favorite: Boolean = false
 )
 
-/** Metadata changes send only content; the other fields are deliberately omitted. */
+/** Metadata changes preserve the server’s existing modification date and omit unrelated fields. */
 @Keep
-data class NoteContentUpdateRequest(@SerializedName("content") val content: String)
+data class NoteContentUpdateRequest(
+    @SerializedName("content") val content: String,
+    @SerializedName("modified") val modified: Long? = null
+)
 
 /**
  * Response body for GET /settings — Nextcloud Notes server settings.

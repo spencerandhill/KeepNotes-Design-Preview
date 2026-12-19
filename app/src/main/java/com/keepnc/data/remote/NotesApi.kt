@@ -47,7 +47,7 @@ interface NotesApi {
         @Body note: NoteUpdateRequest
     ): NoteDto
 
-    /** Color-only update against the latest known content, protected from a concurrent edit. */
+    /** Metadata-only update against the latest known content, protected from a concurrent edit. */
     @PUT("notes/{id}")
     suspend fun updateNoteContent(
         @Path("id") id: Long,

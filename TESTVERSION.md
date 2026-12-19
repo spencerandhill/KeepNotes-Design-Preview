@@ -1,4 +1,4 @@
-# KeepNotes Design Preview 0.4
+# KeepNotes Design Preview 0.5
 
 Experimenteller Designentwurf auf Basis von KeepNotes for Nextcloud 1.2.1, Upstream-Commit
 `017df7ef0bfba410da1f50db2b006197470a6e2f` (17.12.2026).
@@ -27,6 +27,16 @@ Dieses Projekt ist nicht mit dem offiziellen Entwickler verbunden. Der Status vo
 - Durch die neue permanente Suchleiste suchst du ohne zuvor ein Menüsymbol anzutippen. Die bestehende serverunabhängige Suche bleibt erhalten. Die Zurück-Geste leert eine aktive Suche und zeigt die vorherige Übersicht. Eine Mehrfachauswahl wird zuerst aufgehoben. Bei sichtbarer Android-Tastatur kann das System die erste Geste zum Schließen der Tastatur verwenden.
 - Favoriten stehen in einem eigenen Abschnitt oberhalb der sonstigen Notizen (auch in Suchergebnissen und Kategorien). Bei zwei Abschnitten trennt eine durchgehende Linie mit zusätzlichem vertikalem Abstand die Gruppen; leere Abschnitte werden nicht angezeigt.
 - Die Checklisten haben in modernen Stilen weniger vertikalen Textabstand, bei weiterhin mindestens 48 dp Zeilenhöhe.
+
+## Manuelle Sortierung
+
+- In „Alle Notizen“ oder „Favoriten“ die Aktion **Notizen sortieren** wählen. Kachel gedrückt halten und auf eine andere Kachel ziehen (linke/rechte Kartenhälfte = davor/dahinter, in RTL umgekehrt). Alternativ Kachel antippen und die gewünschte nummerierte Position eingeben oder auf Datumssortierung zurücksetzen. Zurück bzw. „Sortieren beenden“ verlässt nur den Bearbeitungsmodus.
+- Die Rasterreihen werden links nach rechts befüllt. Der Abschnitt „Sonstige Notizen“ beginnt weiterhin unter allen Favoriten.
+- Nur manuell platzierte Notizen haben einen Order-Kommentar, z. B. `<!-- ncnotes:order=v1:o:1:101,102,103 -->`. `v1` ist die Formatversion, `o` = sonstige / `f` = Favoriten, `1` = zweiter Platz (nullbasiert), die Liste dahinter enthält beim Platzieren bekannte Nextcloud-Datei-IDs des Bereichs. Der Farbkommentar bleibt unabhängig erhalten.
+- Unplatzierte Karten füllen freie Plätze absteigend nach Änderungsdatum, bei Gleichstand nach Server-ID. Neue Mitglieder geben Platz am Anfang frei; Bearbeitung einer bereits bekannten Note verschiebt feste Plätze nicht. Reorder über reservierte Plätze hinweg verdrängt keine andere feste Position. Bei Löschungen werden nicht mehr erreichbare Plätze begrenzt. Ein Favoritenwechsel lässt den Marker in der alten Gruppe inaktiv.
+- Ein Verschieben ermittelt die Reservierungen auf dem vollständigen Board und aktualisiert betroffene Kommentare lokal in einer Room-Transaktion. Nach Neustart werden die Kommentare neu ausgewertet. Offline verschobene bereits synchronisierte Notizen bleiben für den nächsten Abgleich vorgemerkt. Neue Notizen müssen vor einer manuellen Platzierung einmal eine Server-ID erhalten; maximal 3000 Notizen im Bereich. Suchergebnisse und Kategorien zeigen die Reihenfolge des Gesamtboards, sind aber nicht direkt umsortierbar.
+- Reine Farb- und Sortieränderungen werden mit If-Match, vollständigem Markdown-Inhalt und bisherigem Server-Änderungsdatum übertragen. Die normalen Notiztexte werden nicht umgeschrieben. Die Webinterface-Version v4 nutzt bislang separate Nextcloud-Präferenzen; für geräte- und klientübergreifende Sortierung muss sie das Kommentarformat ebenfalls auswerten.
+- Bei einer Umordnung mit mehreren betroffenen Notizen können einzelne Serverupdates vorübergehend ausstehen; eine serverseitige Multi-Datei-Transaktion bietet die Notes API nicht. Andere Markdown-Editoren können die Kommentare beim Speichern entfernen.
 
 ## Testcheckliste vor einem Pull Request
 

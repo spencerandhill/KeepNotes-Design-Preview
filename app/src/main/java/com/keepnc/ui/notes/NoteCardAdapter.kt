@@ -1,6 +1,9 @@
 package com.keepnc.ui.notes
 
+import android.content.ClipData
+import android.content.ClipDescription
 import android.content.res.Configuration
+import android.view.DragEvent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.util.TypedValue
@@ -11,7 +14,6 @@ import android.view.ViewGroup
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
-import androidx.recyclerview.widget.StaggeredGridLayoutManager
 import androidx.core.view.ViewCompat
 import com.google.android.material.color.MaterialColors
 import com.keepnc.R
@@ -42,10 +44,19 @@ class NoteCardAdapter(
     private val onNoteClick: (NoteEntity) -> Unit,
     private val onNoteLongClick: (NoteEntity) -> Boolean,
     var cardFontSize: FontSizePreset = FontSizePreset.DEFAULT,
-    var cardStyle: CardStyle = CardStyle.DEFAULT
+    var cardStyle: CardStyle = CardStyle.DEFAULT,
+    private val onDrop: (Long, Long, Boolean) -> Unit = { _, _, _ -> }
 ) : ListAdapter<NoteBoardItem, RecyclerView.ViewHolder>(DiffCallback) {
 
     private var selectedIds: Set<Long> = emptySet()
+    var sortMode = false
+        set(value) {
+            if (field == value) return
+            field = value
+            notifyDataSetChanged()
+        }
+
+    private data class DragCard(val id: Long, val favorite: Boolean)
 
     fun updateSelection(newSelectedIds: Set<Long>) {
         val oldIds = selectedIds
@@ -167,8 +178,49 @@ class NoteCardAdapter(
             binding.ivFavorite.setColorFilter(foreground)
             card.isSelected = selected
 
+            binding.ivDragHandle.visibility = if (sortMode) View.VISIBLE else View.GONE
+            binding.ivDragHandle.setColorFilter(foreground)
+            binding.ivDragHandle.contentDescription = card.context.getString(R.string.board_move_card)
+            binding.ivDragHandle.setOnClickListener { onNoteClick(note) }
             binding.root.setOnClickListener { onNoteClick(note) }
-            binding.root.setOnLongClickListener { onNoteLongClick(note) }
+            fun startDrag(): Boolean = card.startDragAndDrop(
+                ClipData(ClipDescription("Note position", arrayOf(DRAG_MIME)), ClipData.Item("")),
+                View.DragShadowBuilder(card), DragCard(note.id, note.favorite), 0
+            )
+            binding.root.setOnLongClickListener { if (sortMode) startDrag() else onNoteLongClick(note) }
+            binding.ivDragHandle.setOnLongClickListener { sortMode && startDrag() }
+            val normalStroke = card.strokeColor
+            val normalWidth = card.strokeWidth
+            if (sortMode) {
+                card.setOnDragListener { _, event ->
+                    val drag = event.localState as? DragCard
+                    when (event.action) {
+                        DragEvent.ACTION_DRAG_STARTED -> drag != null && drag.id != note.id &&
+                            drag.favorite == note.favorite && event.clipDescription?.hasMimeType(DRAG_MIME) == true
+                        DragEvent.ACTION_DRAG_ENTERED -> {
+                            card.strokeColor = MaterialColors.getColor(card, com.google.android.material.R.attr.colorPrimary)
+                            card.strokeWidth = dp(3)
+                            true
+                        }
+                        DragEvent.ACTION_DRAG_LOCATION -> true
+                        DragEvent.ACTION_DRAG_EXITED, DragEvent.ACTION_DRAG_ENDED -> {
+                            card.strokeColor = normalStroke
+                            card.strokeWidth = normalWidth
+                            true
+                        }
+                        DragEvent.ACTION_DROP -> {
+                            if (drag == null || drag.favorite != note.favorite || drag.id == note.id) false
+                            else {
+                                val right = event.x >= card.width / 2f
+                                val after = if (card.layoutDirection == View.LAYOUT_DIRECTION_RTL) !right else right
+                                onDrop(drag.id, note.id, after)
+                                true
+                            }
+                        }
+                        else -> true
+                    }
+                }
+            } else card.setOnDragListener(null)
         }
     }
 
@@ -179,6 +231,11 @@ class NoteCardAdapter(
     fun submitNotes(notes: List<NoteEntity>) {
         submitList(buildNoteBoardItems(notes))
     }
+
+    fun isHeader(position: Int): Boolean = currentList.getOrNull(position) is NoteBoardItem.Header
+
+    fun groupFor(note: NoteEntity): List<NoteEntity> =
+        currentList.filterIsInstance<NoteBoardItem.Card>().map { it.note }.filter { it.favorite == note.favorite }
 
     fun noteForId(id: Long): NoteEntity? =
         currentList.asSequence().filterIsInstance<NoteBoardItem.Card>()
@@ -198,14 +255,6 @@ class NoteCardAdapter(
 
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         val item = getItem(position)
-        // Set full-span BEFORE StaggeredGridLayoutManager measures the item.
-        // This forces the next section to start below every card in the previous one.
-        val params = holder.itemView.layoutParams as? StaggeredGridLayoutManager.LayoutParams
-            ?: StaggeredGridLayoutManager.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-        params.isFullSpan = item is NoteBoardItem.Header
-        holder.itemView.layoutParams = params
         when (item) {
             is NoteBoardItem.Card -> (holder as NoteViewHolder).bind(item.note)
             is NoteBoardItem.Header -> (holder as HeaderViewHolder).bind(item)
@@ -230,6 +279,7 @@ class NoteCardAdapter(
     }
 
     companion object DiffCallback : DiffUtil.ItemCallback<NoteBoardItem>() {
+        private const val DRAG_MIME = "application/x-keepnc-board-order"
         private const val TYPE_HEADER = 1
         private const val TYPE_NOTE = 2
 

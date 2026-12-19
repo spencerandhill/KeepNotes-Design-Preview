@@ -29,7 +29,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.fragment.findNavController
-import androidx.recyclerview.widget.StaggeredGridLayoutManager
+import androidx.recyclerview.widget.GridLayoutManager
+import android.widget.EditText
+import android.text.InputType
+import com.keepnc.data.local.NoteEntity
+import com.keepnc.data.repository.BoardOrderResult
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import com.keepnc.R
@@ -40,14 +44,12 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
- * The main notes list screen — a staggered 2-column grid of note cards.
+ * The main notes list screen — a row-major 2-column grid of note cards.
  *
  * Receives a filter via Bundle arguments (set by [MainActivity] when the user
  * taps a drawer item). Defaults to showing all notes.
  *
- * BEGINNER NOTE: StaggeredGridLayoutManager lets cards have different heights
- * (unlike GridLayoutManager which forces equal-height rows) — this is what gives
- * Google Keep its characteristic look.
+ * GridLayoutManager keeps the visual row/column position consistent with saved slots.
  */
 @AndroidEntryPoint
 class NotesFragment : Fragment() {
@@ -62,6 +64,8 @@ class NotesFragment : Fragment() {
 
     private lateinit var adapter: NoteCardAdapter
 
+    private var sortMode = false
+    private var orderSaving = false
     private var updatingSearch = false
     private var wasInSelectionMode = false
     private lateinit var boardBackCallback: OnBackPressedCallback
@@ -95,6 +99,8 @@ class NotesFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
 
+        sortMode = false
+        orderSaving = false
         setupRecyclerView()
         setupFab()
         setupSwipeRefresh()
@@ -112,7 +118,9 @@ class NotesFragment : Fragment() {
     private fun setupRecyclerView() {
         adapter = NoteCardAdapter(
             onNoteClick = { note ->
-                if (viewModel.selectedNoteIds.value.isNotEmpty()) {
+                if (sortMode) {
+                    showPositionDialog(note)
+                } else if (viewModel.selectedNoteIds.value.isNotEmpty()) {
                     viewModel.toggleSelection(note.id)
                 } else {
                     findNavController().navigate(
@@ -122,16 +130,19 @@ class NotesFragment : Fragment() {
                 }
             },
             onNoteLongClick = { note ->
-                viewModel.toggleSelection(note.id)
+                if (!sortMode) viewModel.toggleSelection(note.id)
                 true
             },
             cardFontSize = settingsStorage.getCardFontSize(),
-            cardStyle = settingsStorage.getCardStyle()
+            cardStyle = settingsStorage.getCardStyle(),
+            onDrop = { from, to, after -> saveBoardOrder { viewModel.moveBoardNote(from, to, after) } }
         )
 
-        binding.recyclerView.layoutManager = StaggeredGridLayoutManager(
-            2, StaggeredGridLayoutManager.VERTICAL
-        )
+        binding.recyclerView.layoutManager = GridLayoutManager(requireContext(), 2).apply {
+            spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
+                override fun getSpanSize(position: Int) = if (this@NotesFragment.adapter.isHeader(position)) 2 else 1
+            }
+        }
         binding.recyclerView.adapter = adapter
     }
 
@@ -277,6 +288,8 @@ class NotesFragment : Fragment() {
                         updatingSearch = true
                         try { search.setQuery(query, false) } finally { updatingSearch = false }
                     }
+                    if (sortMode && !canSortBoard()) setSortMode(false)
+                    requireActivity().invalidateOptionsMenu()
                     refreshBoardBackCallback()
                 }
             }
@@ -284,7 +297,7 @@ class NotesFragment : Fragment() {
     }
 
     private fun refreshBoardBackCallback() {
-        boardBackCallback.isEnabled = viewModel.selectedNoteIds.value.isNotEmpty() ||
+        boardBackCallback.isEnabled = sortMode || viewModel.selectedNoteIds.value.isNotEmpty() ||
             viewModel.currentFilter.value is NotesFilter.Search ||
             binding.boardSearch.query.isNotEmpty()
     }
@@ -303,6 +316,89 @@ class NotesFragment : Fragment() {
         viewModel.setSearchQuery("")
         binding.recyclerView.scrollToPosition(0)
         refreshBoardBackCallback()
+    }
+
+    private fun canSortBoard(): Boolean =
+        viewModel.currentFilter.value == NotesFilter.All ||
+            viewModel.currentFilter.value == NotesFilter.Favorites
+
+    private fun setSortMode(enabled: Boolean) {
+        sortMode = enabled && canSortBoard()
+        adapter.sortMode = sortMode && !orderSaving
+        binding.swipeRefresh.isEnabled = !sortMode && viewModel.selectedNoteIds.value.isEmpty()
+        if (sortMode) {
+            binding.fab.hide()
+            binding.fabNewList.hide()
+            Snackbar.make(binding.root, R.string.board_sort_hint, Snackbar.LENGTH_LONG).show()
+        } else if (viewModel.selectedNoteIds.value.isEmpty()) {
+            binding.fab.show()
+            binding.fabNewList.show()
+        }
+        requireActivity().invalidateOptionsMenu()
+        refreshBoardBackCallback()
+    }
+
+    private fun showPositionDialog(note: NoteEntity) {
+        if (orderSaving) return
+        val group = adapter.groupFor(note)
+        val current = group.indexOfFirst { it.id == note.id }
+        if (current < 0) return
+        val field = EditText(requireContext()).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setSingleLine()
+            setText((current + 1).toString())
+            selectAll()
+            hint = getString(R.string.board_position_hint, group.size)
+        }
+        val pad = (24 * resources.displayMetrics.density + 0.5f).toInt()
+        val container = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, 0)
+            addView(field, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.board_position)
+            .setMessage(getString(R.string.board_position_hint, group.size))
+            .setView(container)
+            .setPositiveButton(R.string.action_save, null)
+            .setNeutralButton(R.string.board_reset_position) { _, _ ->
+                saveBoardOrder { viewModel.resetBoardPosition(note.id) }
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+                val slot = field.text.toString().toIntOrNull()?.minus(1)
+                if (slot == null || slot !in group.indices) {
+                    field.error = getString(R.string.board_position_hint, group.size)
+                } else {
+                    dialog.dismiss()
+                    saveBoardOrder { viewModel.setBoardPosition(note.id, slot) }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun saveBoardOrder(change: suspend () -> BoardOrderResult) {
+        if (orderSaving || !sortMode) return
+        orderSaving = true
+        adapter.sortMode = false
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val result = change()
+                val message = when (result) {
+                    BoardOrderResult.SAVED -> null
+                    BoardOrderResult.UNCHANGED -> R.string.board_position_unchanged
+                    BoardOrderResult.NEEDS_SYNC -> R.string.board_position_needs_sync
+                    BoardOrderResult.INVALID_CONTENT -> R.string.board_position_invalid
+                }
+                if (message != null) Snackbar.make(binding.root, message, Snackbar.LENGTH_LONG).show()
+            } finally {
+                orderSaving = false
+                if (_binding != null) adapter.sortMode = sortMode
+            }
+        }
     }
 
     /** Each choice previews the real color in the current light/dark mode. */
@@ -382,6 +478,11 @@ class NotesFragment : Fragment() {
 
             override fun onPrepareMenu(menu: Menu) {
                 val isSelectionMode = viewModel.selectedNoteIds.value.isNotEmpty()
+                menu.findItem(R.id.action_board_order)?.apply {
+                    isVisible = !isSelectionMode && canSortBoard()
+                    title = getString(if (sortMode) R.string.board_sort_done else R.string.board_sort)
+                    isChecked = sortMode
+                }
                 menu.findItem(R.id.action_card_accent)?.isVisible = isSelectionMode
                 menu.findItem(R.id.action_sync)?.isVisible = !isSelectionMode
                 menu.findItem(R.id.action_delete_selected)?.isVisible = isSelectionMode
@@ -390,6 +491,10 @@ class NotesFragment : Fragment() {
 
             override fun onMenuItemSelected(menuItem: MenuItem): Boolean {
                 return when (menuItem.itemId) {
+                    R.id.action_board_order -> {
+                        setSortMode(!sortMode)
+                        true
+                    }
                     R.id.action_card_accent -> {
                         showAccentDialog()
                         true
@@ -415,6 +520,10 @@ class NotesFragment : Fragment() {
     private fun setupBoardBackHandler() {
         boardBackCallback = object : OnBackPressedCallback(false) {
             override fun handleOnBackPressed() {
+                if (sortMode) {
+                    setSortMode(false)
+                    return
+                }
                 when (viewModel.handleBoardBack()) {
                     BoardBackAction.CLEARED_SELECTION -> refreshBoardBackCallback()
                     BoardBackAction.CLEARED_SEARCH -> clearBoardSearch()
@@ -455,7 +564,7 @@ class NotesFragment : Fragment() {
                         binding.fab.hide()
                         binding.fabNewList.hide()
                         binding.swipeRefresh.isEnabled = false
-                    } else {
+                    } else if (!sortMode) {
                         binding.fab.show()
                         binding.fabNewList.show()
                         binding.swipeRefresh.isEnabled = true
