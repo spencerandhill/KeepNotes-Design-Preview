@@ -170,6 +170,16 @@ class NotesRepository @Inject constructor(
     suspend fun setBoardPosition(id: Long, slot: Int): BoardOrderResult =
         applyBoardPlan { BoardOrdering.planPosition(it, id, slot) }
 
+    /** A drag commits the exact snapshot shown by the UI, or does nothing if it changed. */
+    suspend fun commitBoardPreview(expectedGroup: List<NoteEntity>, id: Long, slot: Int): BoardOrderResult =
+        applyBoardPlan { notes ->
+            val favorite = expectedGroup.firstOrNull { it.id == id }?.favorite
+                ?: return@applyBoardPlan BoardOrdering.MovePlan.Rejected
+            val group = BoardOrdering.sort(notes.filter { it.favorite == favorite })
+            if (group != expectedGroup) BoardOrdering.MovePlan.Rejected
+            else BoardOrdering.planPosition(group, id, slot)
+        }
+
     private suspend fun applyBoardPlan(
         createPlan: (List<NoteEntity>) -> BoardOrdering.MovePlan
     ): BoardOrderResult = withContext(ioDispatcher) {

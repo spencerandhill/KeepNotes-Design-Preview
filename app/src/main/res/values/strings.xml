@@ -180,7 +180,7 @@
     <string name="card_accent_sync_failed">Could not save %1$d note color(s). Check the note content and try again.</string>
     <string name="board_sort">Sort notes</string>
     <string name="board_sort_done">Finish sorting</string>
-    <string name="board_sort_hint">Hold and drag a card; tap to enter a position or reset it.</string>
+    <string name="board_sort_hint">Hold and drag to preview; release on a valid slot to save, or tap to enter a position.</string>
     <string name="board_move_card">Move note</string>
     <string name="board_position">Note position</string>
     <string name="board_position_hint">Enter a position from 1 to %1$d.</string>

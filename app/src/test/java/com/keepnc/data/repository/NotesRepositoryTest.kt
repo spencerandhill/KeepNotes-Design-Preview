@@ -352,6 +352,23 @@ class NotesRepositoryTest {
         assertEquals("v1:o:0:101,102", parts.order)
     }
 
+    @Test
+    fun `drag commit rejects changed snapshots and only saves the exact preview`() = runTest(testDispatcher) {
+        val one = NoteEntity(id = 1L, serverId = 101L, modified = 10L, content = "One", syncStatus = SyncStatus.SYNCED)
+        val two = NoteEntity(id = 2L, serverId = 102L, modified = 20L, content = "Two", syncStatus = SyncStatus.SYNCED)
+        fakeDao.notes[1L] = one
+        fakeDao.notes[2L] = two
+        val snapshot = listOf(two, one)
+        fakeDao.notes[2L] = two.copy(content = "Edited while dragging")
+        assertEquals(BoardOrderResult.UNCHANGED, repository.commitBoardPreview(snapshot, 1L, 0))
+        assertEquals(one, fakeDao.notes[1L])
+        assertEquals("Edited while dragging", fakeDao.notes[2L]?.content)
+        val updated = listOf(fakeDao.notes[2L]!!, one)
+        assertEquals(BoardOrderResult.SAVED, repository.commitBoardPreview(updated, 1L, 0))
+        assertEquals(listOf(1L, 2L), com.keepnc.data.settings.BoardOrdering.sort(fakeDao.notes.values.toList()).map { it.id })
+        assertEquals("v1:o:0:101,102", com.keepnc.data.settings.NoteColorMetadata.split(fakeDao.notes[1L]!!.content).order)
+    }
+
     private class FakeNoteDao : NoteDao {
         val notes = mutableMapOf<Long, NoteEntity>()
 

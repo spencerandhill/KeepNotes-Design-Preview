@@ -1,4 +1,4 @@
-# KeepNotes Design Preview 0.5
+# KeepNotes Design Preview 0.6
 
 Experimenteller Designentwurf auf Basis von KeepNotes for Nextcloud 1.2.1, Upstream-Commit
 `017df7ef0bfba410da1f50db2b006197470a6e2f` (17.12.2026).
@@ -30,7 +30,7 @@ Dieses Projekt ist nicht mit dem offiziellen Entwickler verbunden. Der Status vo
 
 ## Manuelle Sortierung
 
-- In „Alle Notizen“ oder „Favoriten“ die Aktion **Notizen sortieren** wählen. Kachel gedrückt halten und auf eine andere Kachel ziehen (linke/rechte Kartenhälfte = davor/dahinter, in RTL umgekehrt). Alternativ Kachel antippen und die gewünschte nummerierte Position eingeben oder auf Datumssortierung zurücksetzen. Zurück bzw. „Sortieren beenden“ verlässt nur den Bearbeitungsmodus.
+- In „Alle Notizen“ oder „Favoriten“ die Aktion **Notizen sortieren** wählen. Kachel gedrückt halten und auf den gewünschten Rasterplatz ziehen. Während des Ziehens rücken die Karten animiert auf ihre geplanten Plätze; ein hervorgehobener, transparenter Platzhalter zeigt die tatsächliche Zielposition. Am oberen/unteren Rand scrollt das Board automatisch. Nur beim Loslassen auf einem gültigen Ziel wird gespeichert. Abbruch, Zurück, Loslassen außerhalb des Boards oder ein Gruppenwechsel verwerfen die Vorschau. Ändert sich die Datenbasis während des Ziehens, wird der Vorgang abgebrochen, damit keine unangezeigte Reihenfolge gespeichert wird. Alternativ Kachel antippen und die gewünschte nummerierte Position eingeben oder auf Datumssortierung zurücksetzen. Zurück bzw. „Sortieren beenden“ verlässt nur den Bearbeitungsmodus.
 - Die Rasterreihen werden links nach rechts befüllt. Der Abschnitt „Sonstige Notizen“ beginnt weiterhin unter allen Favoriten.
 - Nur manuell platzierte Notizen haben einen Order-Kommentar, z. B. `<!-- ncnotes:order=v1:o:1:101,102,103 -->`. `v1` ist die Formatversion, `o` = sonstige / `f` = Favoriten, `1` = zweiter Platz (nullbasiert), die Liste dahinter enthält beim Platzieren bekannte Nextcloud-Datei-IDs des Bereichs. Der Farbkommentar bleibt unabhängig erhalten.
 - Unplatzierte Karten füllen freie Plätze absteigend nach Änderungsdatum, bei Gleichstand nach Server-ID. Neue Mitglieder geben Platz am Anfang frei; Bearbeitung einer bereits bekannten Note verschiebt feste Plätze nicht. Reorder über reservierte Plätze hinweg verdrängt keine andere feste Position. Bei Löschungen werden nicht mehr erreichbare Plätze begrenzt. Ein Favoritenwechsel lässt den Marker in der alten Gruppe inaktiv.
@@ -49,7 +49,8 @@ Dieses Projekt ist nicht mit dem offiziellen Entwickler verbunden. Der Status vo
 7. Mehrfachauswahl, Löschdialog, Checklisten-Abhaken, Drag-and-drop der Checklistenpunkte und Einrückung prüfen.
 8. Logout und Login: lokale Farbdaten dürfen nicht dem neuen Konto zugeordnet werden.
 9. Eine bereits synchronisierte Testnotiz einfärben; Markdown-Datei am Server öffnen und genau einen Kommentar kontrollieren. Auf einem zweiten Gerät synchronisieren und dieselbe Farbe prüfen. Notiz in beiden Clients bearbeiten und überprüfen, ob der Kommentar erhalten bleibt. Standardfarbe wählen und kontrollieren, dass ausschließlich der Kommentar entfernt wird.
-10. Im Flugmodus neue und vorhandene Notizen einfärben, App neu starten und danach online synchronisieren. Bei einer konkurrierenden Serveränderung soll der jüngste Servertext erhalten bleiben. Bei nicht auflösbaren Konflikten oder einer schreibgeschützten Freigabe bleibt die Farbe zur Synchronisation vorgemerkt.
+10. Bei einer manuellen Sortierung vor und nach dem Loslassen prüfen: Kacheln müssen beim Ziehen ihre geplanten Plätze anzeigen; Abbruch außerhalb der Gruppe bzw. über Zurück muss die ursprüngliche Reihenfolge und Markdown-Dateien unverändert lassen. Nach einem gültigen Drop prüfen, ob die sichtbare Vorschau mit der Reihenfolge nach dem Neustart übereinstimmt.
+11. Im Flugmodus neue und vorhandene Notizen einfärben, App neu starten und danach online synchronisieren. Bei einer konkurrierenden Serveränderung soll der jüngste Servertext erhalten bleiben. Bei nicht auflösbaren Konflikten oder einer schreibgeschützten Freigabe bleibt die Farbe zur Synchronisation vorgemerkt.
 
 Hinweis: GitHub Actions erzeugt standardmäßig einen temporären Debug-Schlüssel; spätere Debug-APKs können dadurch eine andere Signatur haben. Dann muss die Preview-App vor einer Neuinstallation ggf. deinstalliert werden (lokale Daten vorher sichern bzw. synchronisieren).
 

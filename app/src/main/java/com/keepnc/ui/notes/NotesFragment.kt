@@ -63,6 +63,7 @@ class NotesFragment : Fragment() {
     lateinit var settingsStorage: SettingsStorage
 
     private lateinit var adapter: NoteCardAdapter
+    private lateinit var dragController: BoardDragController
 
     private var sortMode = false
     private var orderSaving = false
@@ -135,7 +136,7 @@ class NotesFragment : Fragment() {
             },
             cardFontSize = settingsStorage.getCardFontSize(),
             cardStyle = settingsStorage.getCardStyle(),
-            onDrop = { from, to, after -> saveBoardOrder { viewModel.moveBoardNote(from, to, after) } }
+            canStartDrag = { sortMode && !orderSaving && canSortBoard() }
         )
 
         binding.recyclerView.layoutManager = GridLayoutManager(requireContext(), 2).apply {
@@ -144,6 +145,27 @@ class NotesFragment : Fragment() {
             }
         }
         binding.recyclerView.adapter = adapter
+        (binding.recyclerView.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)
+            ?.supportsChangeAnimations = false
+        dragController = BoardDragController(
+            recycler = binding.recyclerView,
+            adapter = adapter,
+            canDrag = { sortMode && !orderSaving && canSortBoard() },
+            onCommit = { session, preview ->
+                val slot = checkNotNull(preview.requestedSlot)
+                saveBoardOrder(session, preview) {
+                    viewModel.commitBoardPreview(session.group, session.source.id, slot)
+                }
+            },
+            onBlocked = { blocked ->
+                val message = when (blocked) {
+                    BoardDragSession.Blocked.NEEDS_SYNC -> R.string.board_position_needs_sync
+                    BoardDragSession.Blocked.INVALID_CONTENT -> R.string.board_position_invalid
+                    BoardDragSession.Blocked.UNCHANGED -> R.string.board_position_unchanged
+                }
+                Snackbar.make(binding.root, message, Snackbar.LENGTH_LONG).show()
+            }
+        )
     }
 
     private fun setupFab() {
@@ -185,11 +207,13 @@ class NotesFragment : Fragment() {
                 viewModel.uiState.collect { state ->
                     when (state) {
                         is NotesUiState.Loading -> {
+                            dragController.cancel()
                             binding.progressBar.visibility = View.VISIBLE
                             binding.recyclerView.visibility = View.GONE
                             binding.tvEmpty.visibility = View.GONE
                         }
                         is NotesUiState.Empty -> {
+                            dragController.onNotesChanged(emptyList())
                             adapter.submitNotes(emptyList())
                             binding.progressBar.visibility = View.GONE
                             binding.recyclerView.visibility = View.GONE
@@ -200,9 +224,11 @@ class NotesFragment : Fragment() {
                             binding.progressBar.visibility = View.GONE
                             binding.tvEmpty.visibility = View.GONE
                             binding.recyclerView.visibility = View.VISIBLE
+                            dragController.onNotesChanged(state.notes)
                             adapter.submitNotes(state.notes)
                         }
                         is NotesUiState.Error -> {
+                            dragController.cancel()
                             binding.progressBar.visibility = View.GONE
                             Snackbar.make(binding.root, state.message, Snackbar.LENGTH_LONG).show()
                         }
@@ -323,6 +349,7 @@ class NotesFragment : Fragment() {
             viewModel.currentFilter.value == NotesFilter.Favorites
 
     private fun setSortMode(enabled: Boolean) {
+        if (!enabled) dragController.cancel()
         sortMode = enabled && canSortBoard()
         adapter.sortMode = sortMode && !orderSaving
         binding.swipeRefresh.isEnabled = !sortMode && viewModel.selectedNoteIds.value.isEmpty()
@@ -380,13 +407,23 @@ class NotesFragment : Fragment() {
         dialog.show()
     }
 
-    private fun saveBoardOrder(change: suspend () -> BoardOrderResult) {
-        if (orderSaving || !sortMode) return
+    private fun saveBoardOrder(
+        session: BoardDragSession? = null,
+        preview: BoardDragSession.Preview? = null,
+        change: suspend () -> BoardOrderResult
+    ) {
+        if (orderSaving || !sortMode) {
+            if (session != null) adapter.finishDragPreview()
+            return
+        }
         orderSaving = true
-        adapter.sortMode = false
+        // Don't rebind the whole grid during a dropped preview; keep it visible until Room commits.
+        if (session == null) adapter.sortMode = false
         viewLifecycleOwner.lifecycleScope.launch {
+            var saved = false
             try {
                 val result = change()
+                saved = result == BoardOrderResult.SAVED
                 val message = when (result) {
                     BoardOrderResult.SAVED -> null
                     BoardOrderResult.UNCHANGED -> R.string.board_position_unchanged
@@ -394,9 +431,19 @@ class NotesFragment : Fragment() {
                     BoardOrderResult.INVALID_CONTENT -> R.string.board_position_invalid
                 }
                 if (message != null) Snackbar.make(binding.root, message, Snackbar.LENGTH_LONG).show()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (_binding != null) Snackbar.make(binding.root, R.string.board_position_invalid, Snackbar.LENGTH_LONG).show()
             } finally {
                 orderSaving = false
-                if (_binding != null) adapter.sortMode = sortMode
+                if (_binding != null) {
+                    if (session != null) adapter.finishDragPreview(
+                        original = session.original,
+                        savedNotes = preview?.proposedNotes?.takeIf { saved }
+                    )
+                    adapter.sortMode = sortMode
+                }
             }
         }
     }
@@ -521,6 +568,7 @@ class NotesFragment : Fragment() {
         boardBackCallback = object : OnBackPressedCallback(false) {
             override fun handleOnBackPressed() {
                 if (sortMode) {
+                    if (dragController.cancel()) return
                     setSortMode(false)
                     return
                 }
@@ -634,7 +682,14 @@ class NotesFragment : Fragment() {
         }
     }
 
+    override fun onStop() {
+        dragController.cancel()
+        super.onStop()
+    }
+
     override fun onDestroyView() {
+        dragController.dispose()
+        binding.recyclerView.adapter = null
         super.onDestroyView()
         _binding = null // prevent memory leaks — binding holds a reference to the View
     }

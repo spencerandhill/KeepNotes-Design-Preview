@@ -3,6 +3,7 @@ package com.keepnc.ui.notes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.keepnc.data.repository.NotesRepository
+import com.keepnc.data.local.NoteEntity
 import com.keepnc.data.settings.CardAccent
 import com.keepnc.data.settings.BoardOrdering
 import com.keepnc.data.settings.NoteColorMetadata
@@ -144,6 +145,9 @@ class NotesViewModel @Inject constructor(
 
     suspend fun setBoardPosition(id: Long, slot: Int): BoardOrderResult =
         repository.setBoardPosition(id, slot).also { syncBoardChange(it) }
+
+    suspend fun commitBoardPreview(expectedGroup: List<NoteEntity>, id: Long, slot: Int): BoardOrderResult =
+        repository.commitBoardPreview(expectedGroup, id, slot).also { syncBoardChange(it) }
 
     suspend fun resetBoardPosition(id: Long): BoardOrderResult =
         repository.resetBoardPosition(id).also { syncBoardChange(it) }

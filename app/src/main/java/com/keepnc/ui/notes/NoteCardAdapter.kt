@@ -1,9 +1,9 @@
 package com.keepnc.ui.notes
 
 import android.content.ClipData
-import android.content.ClipDescription
 import android.content.res.Configuration
-import android.view.DragEvent
+import android.graphics.Canvas
+import android.graphics.Point
 import android.graphics.Color
 import android.graphics.Typeface
 import android.util.TypedValue
@@ -12,7 +12,6 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.DiffUtil
-import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import androidx.core.view.ViewCompat
 import com.google.android.material.color.MaterialColors
@@ -30,7 +29,7 @@ import com.keepnc.ui.MarkwonFactory
 /**
  * RecyclerView adapter for the note card grid.
  *
- * Uses [ListAdapter] + [DiffUtil.ItemCallback] so only changed cards are redrawn,
+ * Uses synchronous DiffUtil updates so a drag preview is applied before it can be committed,
  * preventing the whole list from flickering on every Room update.
  *
  * Markwon is created once per ViewHolder (via [MarkwonFactory]) and reused for
@@ -45,8 +44,16 @@ class NoteCardAdapter(
     private val onNoteLongClick: (NoteEntity) -> Boolean,
     var cardFontSize: FontSizePreset = FontSizePreset.DEFAULT,
     var cardStyle: CardStyle = CardStyle.DEFAULT,
-    private val onDrop: (Long, Long, Boolean) -> Unit = { _, _, _ -> }
-) : ListAdapter<NoteBoardItem, RecyclerView.ViewHolder>(DiffCallback) {
+    private val canStartDrag: () -> Boolean = { true }
+) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+
+    private var committedNotes: List<NoteEntity> = emptyList()
+    private var items: List<NoteBoardItem> = emptyList()
+    private var previewActive = false
+    private var ghostId: Long? = null
+    private var ghostValid = false
+
+    init { setHasStableIds(true) }
 
     private var selectedIds: Set<Long> = emptySet()
     var sortMode = false
@@ -56,13 +63,12 @@ class NoteCardAdapter(
             notifyDataSetChanged()
         }
 
-    private data class DragCard(val id: Long, val favorite: Boolean)
 
     fun updateSelection(newSelectedIds: Set<Long>) {
         val oldIds = selectedIds
         if (oldIds == newSelectedIds) return
         selectedIds = newSelectedIds
-        currentList.forEachIndexed { index, item ->
+        items.forEachIndexed { index, item ->
             val note = (item as? NoteBoardItem.Card)?.note ?: return@forEachIndexed
             val wasSelected = note.id in oldIds
             val isSelected = note.id in newSelectedIds
@@ -81,6 +87,9 @@ class NoteCardAdapter(
 
         // One Markwon instance per ViewHolder — created lazily on first bind
         private val markwon by lazy { MarkwonFactory.createForCard(binding.root.context) }
+
+        private var normalStroke = 0
+        private var normalWidth = 0
 
         fun bind(note: NoteEntity) {
             val card = binding.root
@@ -183,44 +192,29 @@ class NoteCardAdapter(
             binding.ivDragHandle.contentDescription = card.context.getString(R.string.board_move_card)
             binding.ivDragHandle.setOnClickListener { onNoteClick(note) }
             binding.root.setOnClickListener { onNoteClick(note) }
-            fun startDrag(): Boolean = card.startDragAndDrop(
-                ClipData(ClipDescription("Note position", arrayOf(DRAG_MIME)), ClipData.Item("")),
-                View.DragShadowBuilder(card), DragCard(note.id, note.favorite), 0
+            fun startDrag(): Boolean = canStartDrag() && card.startDragAndDrop(
+                ClipData.newPlainText("Note position", ""),
+                BoardDragShadow(card), BoardDragCard(note.id, note.favorite), 0
             )
             binding.root.setOnLongClickListener { if (sortMode) startDrag() else onNoteLongClick(note) }
             binding.ivDragHandle.setOnLongClickListener { sortMode && startDrag() }
-            val normalStroke = card.strokeColor
-            val normalWidth = card.strokeWidth
-            if (sortMode) {
-                card.setOnDragListener { _, event ->
-                    val drag = event.localState as? DragCard
-                    when (event.action) {
-                        DragEvent.ACTION_DRAG_STARTED -> drag != null && drag.id != note.id &&
-                            drag.favorite == note.favorite && event.clipDescription?.hasMimeType(DRAG_MIME) == true
-                        DragEvent.ACTION_DRAG_ENTERED -> {
-                            card.strokeColor = MaterialColors.getColor(card, com.google.android.material.R.attr.colorPrimary)
-                            card.strokeWidth = dp(3)
-                            true
-                        }
-                        DragEvent.ACTION_DRAG_LOCATION -> true
-                        DragEvent.ACTION_DRAG_EXITED, DragEvent.ACTION_DRAG_ENDED -> {
-                            card.strokeColor = normalStroke
-                            card.strokeWidth = normalWidth
-                            true
-                        }
-                        DragEvent.ACTION_DROP -> {
-                            if (drag == null || drag.favorite != note.favorite || drag.id == note.id) false
-                            else {
-                                val right = event.x >= card.width / 2f
-                                val after = if (card.layoutDirection == View.LAYOUT_DIRECTION_RTL) !right else right
-                                onDrop(drag.id, note.id, after)
-                                true
-                            }
-                        }
-                        else -> true
-                    }
-                }
-            } else card.setOnDragListener(null)
+            normalStroke = card.strokeColor
+            normalWidth = card.strokeWidth
+            bindDragAppearance(note)
+        }
+
+        /** A translucent card marks the actual destination (the floating shadow follows the finger). */
+        fun bindDragAppearance(note: NoteEntity) {
+            val card = binding.root
+            val ghost = note.id == ghostId
+            binding.cardContent.alpha = if (ghost) 0.16f else 1f
+            card.strokeColor = if (ghost && ghostValid)
+                MaterialColors.getColor(card, com.google.android.material.R.attr.colorPrimary)
+            else normalStroke
+            card.strokeWidth = if (ghost && ghostValid)
+                (3 * card.resources.displayMetrics.density + 0.5f).toInt()
+            else normalWidth
+
         }
     }
 
@@ -229,20 +223,79 @@ class NoteCardAdapter(
     // -----------------------------------------------------------------------
 
     fun submitNotes(notes: List<NoteEntity>) {
-        submitList(buildNoteBoardItems(notes))
+        committedNotes = notes
+        if (!previewActive) replaceItems(buildNoteBoardItems(notes))
     }
 
-    fun isHeader(position: Int): Boolean = currentList.getOrNull(position) is NoteBoardItem.Header
+    fun snapshotNotes(): List<NoteEntity> = committedNotes
+
+    fun showDragPreview(notes: List<NoteEntity>, sourceId: Long, valid: Boolean) {
+        previewActive = true
+        val appearanceChanged = ghostId != sourceId || ghostValid != valid
+        ghostId = sourceId
+        ghostValid = valid
+        replaceItems(buildNoteBoardItems(notes))
+        if (appearanceChanged) notifyGhost(sourceId)
+    }
+
+    /** Keep the preview in place while the repository saves; the ghost becomes a normal card. */
+    fun acceptDragPreview() {
+        val oldGhost = ghostId
+        ghostId = null
+        ghostValid = false
+        oldGhost?.let(::notifyGhost)
+    }
+
+    fun finishDragPreview(original: List<NoteEntity>? = null, savedNotes: List<NoteEntity>? = null) {
+        if (!previewActive) return
+        // Room may emit its new list just after the save returns. Avoid jumping to the old order.
+        if (savedNotes != null && original == committedNotes) committedNotes = savedNotes
+        previewActive = false
+        val oldGhost = ghostId
+        ghostId = null
+        ghostValid = false
+        replaceItems(buildNoteBoardItems(committedNotes))
+        oldGhost?.let(::notifyGhost)
+    }
+
+    private fun notifyGhost(id: Long) {
+        val index = items.indexOfFirst { it is NoteBoardItem.Card && it.note.id == id }
+        if (index >= 0) notifyItemChanged(index, DRAG_PAYLOAD)
+    }
+
+    private fun replaceItems(next: List<NoteBoardItem>) {
+        val previous = items
+        if (previous == next) return
+        val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
+            override fun getOldListSize() = previous.size
+            override fun getNewListSize() = next.size
+            override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int) =
+                DiffCallback.areItemsTheSame(previous[oldItemPosition], next[newItemPosition])
+            override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int) =
+                DiffCallback.areContentsTheSame(previous[oldItemPosition], next[newItemPosition])
+        })
+        items = next
+        diff.dispatchUpdatesTo(this)
+    }
+
+    fun isHeader(position: Int): Boolean = items.getOrNull(position) is NoteBoardItem.Header
+
+    fun itemAt(position: Int): NoteBoardItem? = items.getOrNull(position)
 
     fun groupFor(note: NoteEntity): List<NoteEntity> =
-        currentList.filterIsInstance<NoteBoardItem.Card>().map { it.note }.filter { it.favorite == note.favorite }
+        committedNotes.filter { it.favorite == note.favorite }
 
-    fun noteForId(id: Long): NoteEntity? =
-        currentList.asSequence().filterIsInstance<NoteBoardItem.Card>()
-            .firstOrNull { it.note.id == id }?.note
+    fun noteForId(id: Long): NoteEntity? = committedNotes.firstOrNull { it.id == id }
+
+    override fun getItemCount() = items.size
+
+    override fun getItemId(position: Int): Long = when (val item = items[position]) {
+        is NoteBoardItem.Card -> item.note.id
+        is NoteBoardItem.Header -> if (item.section == NoteSection.FAVORITES) -2L else -3L
+    }
 
     override fun getItemViewType(position: Int): Int =
-        if (getItem(position) is NoteBoardItem.Header) TYPE_HEADER else TYPE_NOTE
+        if (items[position] is NoteBoardItem.Header) TYPE_HEADER else TYPE_NOTE
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
         val inflater = LayoutInflater.from(parent.context)
@@ -254,10 +307,40 @@ class NoteCardAdapter(
     }
 
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
-        val item = getItem(position)
+        val item = items[position]
         when (item) {
             is NoteBoardItem.Card -> (holder as NoteViewHolder).bind(item.note)
             is NoteBoardItem.Header -> (holder as HeaderViewHolder).bind(item)
+        }
+    }
+
+    override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int, payloads: MutableList<Any>) {
+        val item = items[position]
+        if (holder is NoteViewHolder && item is NoteBoardItem.Card &&
+            payloads.isNotEmpty() && payloads.all { it == DRAG_PAYLOAD }) {
+            holder.bindDragAppearance(item.note)
+        } else {
+            super.onBindViewHolder(holder, position, payloads)
+        }
+    }
+
+    /** Smaller floating shadow so the destination and moving neighbors remain visible. */
+    private class BoardDragShadow(private val card: View) : View.DragShadowBuilder(card) {
+        private val scale = 0.84f
+
+        override fun onProvideShadowMetrics(size: Point, touch: Point) {
+            size.set((card.width * scale).toInt().coerceAtLeast(1),
+                (card.height * scale).toInt().coerceAtLeast(1))
+            touch.set(size.x / 2, size.y / 2)
+        }
+
+        override fun onDrawShadow(canvas: Canvas) {
+            canvas.save()
+            canvas.scale(scale, scale)
+            val layer = canvas.saveLayerAlpha(0f, 0f, card.width.toFloat(), card.height.toFloat(), 220)
+            card.draw(canvas)
+            canvas.restoreToCount(layer)
+            canvas.restore()
         }
     }
 
@@ -279,7 +362,7 @@ class NoteCardAdapter(
     }
 
     companion object DiffCallback : DiffUtil.ItemCallback<NoteBoardItem>() {
-        private const val DRAG_MIME = "application/x-keepnc-board-order"
+        private const val DRAG_PAYLOAD = "board-drag-appearance"
         private const val TYPE_HEADER = 1
         private const val TYPE_NOTE = 2
 
