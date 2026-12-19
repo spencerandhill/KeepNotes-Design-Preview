@@ -20,6 +20,8 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SearchView
 import androidx.core.os.bundleOf
 import androidx.core.view.MenuProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
@@ -34,8 +36,6 @@ import com.keepnc.R
 import com.keepnc.data.settings.SettingsStorage
 import com.keepnc.databinding.FragmentNotesBinding
 import dagger.hilt.android.AndroidEntryPoint
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -63,9 +63,8 @@ class NotesFragment : Fragment() {
     private lateinit var adapter: NoteCardAdapter
 
     private var updatingSearch = false
-    private var pendingSearch: Job? = null
     private var wasInSelectionMode = false
-    private lateinit var selectionBackCallback: OnBackPressedCallback
+    private lateinit var boardBackCallback: OnBackPressedCallback
 
     companion object {
         const val ARG_FILTER_TYPE = "filter_type"
@@ -100,7 +99,7 @@ class NotesFragment : Fragment() {
         setupFab()
         setupSwipeRefresh()
         applyArgumentFilter()
-        setupSelectionBackHandler()
+        setupBoardBackHandler()
         observeUiState()
         observeSelectionState()
         observeSyncState()
@@ -180,6 +179,7 @@ class NotesFragment : Fragment() {
                             binding.tvEmpty.visibility = View.GONE
                         }
                         is NotesUiState.Empty -> {
+                            adapter.submitNotes(emptyList())
                             binding.progressBar.visibility = View.GONE
                             binding.recyclerView.visibility = View.GONE
                             binding.tvEmpty.visibility = View.VISIBLE
@@ -189,7 +189,7 @@ class NotesFragment : Fragment() {
                             binding.progressBar.visibility = View.GONE
                             binding.tvEmpty.visibility = View.GONE
                             binding.recyclerView.visibility = View.VISIBLE
-                            adapter.submitList(state.notes)
+                            adapter.submitNotes(state.notes)
                         }
                         is NotesUiState.Error -> {
                             binding.progressBar.visibility = View.GONE
@@ -253,39 +253,56 @@ class NotesFragment : Fragment() {
         search.setQuery((viewModel.currentFilter.value as? NotesFilter.Search)?.query.orEmpty(), false)
         search.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
             override fun onQueryTextSubmit(query: String?): Boolean {
-                pendingSearch?.cancel()
                 viewModel.setSearchQuery(query.orEmpty())
                 search.clearFocus()
+                refreshBoardBackCallback()
                 return true
             }
             override fun onQueryTextChange(newText: String?): Boolean {
                 if (!updatingSearch) {
-                    pendingSearch?.cancel()
-                    val previousFilter = viewModel.currentFilter.value
-                    val query = newText.orEmpty()
-                    if (query.isBlank()) viewModel.setSearchQuery("")
-                    else pendingSearch = viewLifecycleOwner.lifecycleScope.launch {
-                        delay(250)
-                        if (viewModel.currentFilter.value == previousFilter && viewModel.selectedNoteIds.value.isEmpty()) {
-                            viewModel.setSearchQuery(query)
-                        }
-                    }
+                    // Room runs the query asynchronously and flatMapLatest cancels obsolete queries.
+                    // Update immediately so Back never misses a query waiting in a debounce timer.
+                    viewModel.setSearchQuery(newText.orEmpty())
+                    refreshBoardBackCallback()
                 }
                 return true
             }
         })
+        refreshBoardBackCallback()
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.currentFilter.collect { filter ->
                     val query = (filter as? NotesFilter.Search)?.query.orEmpty()
                     if (search.query.toString() != query) {
-                        pendingSearch?.cancel()
                         updatingSearch = true
                         try { search.setQuery(query, false) } finally { updatingSearch = false }
                     }
+                    refreshBoardBackCallback()
                 }
             }
         }
+    }
+
+    private fun refreshBoardBackCallback() {
+        boardBackCallback.isEnabled = viewModel.selectedNoteIds.value.isNotEmpty() ||
+            viewModel.currentFilter.value is NotesFilter.Search ||
+            binding.boardSearch.query.isNotEmpty()
+    }
+
+    private fun clearBoardSearch() {
+        updatingSearch = true
+        try {
+            binding.boardSearch.setQuery("", false)
+            binding.boardSearch.clearFocus()
+            binding.root.requestFocus()
+            ViewCompat.getWindowInsetsController(binding.root)?.hide(WindowInsetsCompat.Type.ime())
+        } finally {
+            updatingSearch = false
+        }
+        // Restore the overview (or the previously selected drawer category/favorites).
+        viewModel.setSearchQuery("")
+        binding.recyclerView.scrollToPosition(0)
+        refreshBoardBackCallback()
     }
 
     /** Each choice previews the real color in the current light/dark mode. */
@@ -302,7 +319,7 @@ class NotesFragment : Fragment() {
             setPadding(dp(20), dp(4), dp(20), dp(4))
         }
         val selected = ids.map { id ->
-            adapter.currentList.firstOrNull { it.id == id }?.let { NoteColorMetadata.accent(it.content) }
+            adapter.noteForId(id)?.let { NoteColorMetadata.accent(it.content) }
                 ?: CardAccent.DEFAULT
         }.distinct().singleOrNull()
         val scroll = ScrollView(context).apply { addView(list) }
@@ -395,15 +412,27 @@ class NotesFragment : Fragment() {
         }, viewLifecycleOwner, Lifecycle.State.RESUMED)
     }
 
-    private fun setupSelectionBackHandler() {
-        selectionBackCallback = object : OnBackPressedCallback(false) {
+    private fun setupBoardBackHandler() {
+        boardBackCallback = object : OnBackPressedCallback(false) {
             override fun handleOnBackPressed() {
-                viewModel.clearSelection()
+                when (viewModel.handleBoardBack()) {
+                    BoardBackAction.CLEARED_SELECTION -> refreshBoardBackCallback()
+                    BoardBackAction.CLEARED_SEARCH -> clearBoardSearch()
+                    BoardBackAction.DEFAULT -> {
+                        if (binding.boardSearch.query.isNotEmpty()) {
+                            clearBoardSearch()
+                        } else {
+                            // State changed just before dispatch. Let normal Back handling proceed.
+                            isEnabled = false
+                            requireActivity().onBackPressedDispatcher.onBackPressed()
+                        }
+                    }
+                }
             }
         }
         requireActivity().onBackPressedDispatcher.addCallback(
             viewLifecycleOwner,
-            selectionBackCallback
+            boardBackCallback
         )
     }
 
@@ -413,11 +442,10 @@ class NotesFragment : Fragment() {
                 viewModel.selectedNoteIds.collect { selectedIds ->
                     val isSelectionMode = selectedIds.isNotEmpty()
                     adapter.updateSelection(selectedIds)
-                    selectionBackCallback.isEnabled = isSelectionMode
+                    refreshBoardBackCallback()
 
                     binding.boardSearch.visibility = if (isSelectionMode) View.INVISIBLE else View.VISIBLE
                     if (isSelectionMode) {
-                        pendingSearch?.cancel()
                         val query = (viewModel.currentFilter.value as? NotesFilter.Search)?.query.orEmpty()
                         if (binding.boardSearch.query.toString() != query) {
                             updatingSearch = true
@@ -498,7 +526,6 @@ class NotesFragment : Fragment() {
     }
 
     override fun onDestroyView() {
-        pendingSearch?.cancel()
         super.onDestroyView()
         _binding = null // prevent memory leaks — binding holds a reference to the View
     }

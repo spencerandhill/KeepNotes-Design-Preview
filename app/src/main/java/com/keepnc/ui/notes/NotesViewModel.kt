@@ -100,6 +100,19 @@ class NotesViewModel @Inject constructor(
         }
     }
 
+    /** Back closes contextual selection first, then clears an active search. */
+    internal fun handleBoardBack(): BoardBackAction = when {
+        _selectedNoteIds.value.isNotEmpty() -> {
+            clearSelection()
+            BoardBackAction.CLEARED_SELECTION
+        }
+        _filter.value is NotesFilter.Search -> {
+            setSearchQuery("")
+            BoardBackAction.CLEARED_SEARCH
+        }
+        else -> BoardBackAction.DEFAULT
+    }
+
     fun toggleSelection(noteId: Long) {
         val current = _selectedNoteIds.value
         _selectedNoteIds.value = if (noteId in current) {
@@ -165,3 +178,5 @@ class NotesViewModel @Inject constructor(
         syncNotes()
     }
 }
+
+internal enum class BoardBackAction { CLEARED_SELECTION, CLEARED_SEARCH, DEFAULT }

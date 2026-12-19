@@ -18,6 +18,7 @@
     <!-- Notes List & Drawer -->
     <string name="notes_all">Все заметки</string>
     <string name="notes_favorites">Избранное</string>
+    <string name="notes_other">Другие заметки</string>
     <string name="notes_empty">Заметок пока нет.\nНажмите +, чтобы создать.</string>
     <string name="notes_empty_search">Ничего не найдено.</string>
     <string name="notes_empty_category">В этой категории нет заметок.</string>

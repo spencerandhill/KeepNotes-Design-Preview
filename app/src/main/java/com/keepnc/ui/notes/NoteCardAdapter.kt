@@ -11,6 +11,8 @@ import android.view.ViewGroup
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
+import androidx.recyclerview.widget.StaggeredGridLayoutManager
+import androidx.core.view.ViewCompat
 import com.google.android.material.color.MaterialColors
 import com.keepnc.R
 import com.keepnc.data.local.NoteEntity
@@ -20,6 +22,7 @@ import com.keepnc.data.settings.CardStyle
 import com.keepnc.data.settings.CardAccent
 import com.keepnc.data.settings.NoteColorMetadata
 import com.keepnc.databinding.ItemNoteCardBinding
+import com.keepnc.databinding.ItemNoteSectionBinding
 import com.keepnc.ui.MarkwonFactory
 
 /**
@@ -40,7 +43,7 @@ class NoteCardAdapter(
     private val onNoteLongClick: (NoteEntity) -> Boolean,
     var cardFontSize: FontSizePreset = FontSizePreset.DEFAULT,
     var cardStyle: CardStyle = CardStyle.DEFAULT
-) : ListAdapter<NoteEntity, NoteCardAdapter.NoteViewHolder>(DiffCallback) {
+) : ListAdapter<NoteBoardItem, RecyclerView.ViewHolder>(DiffCallback) {
 
     private var selectedIds: Set<Long> = emptySet()
 
@@ -48,7 +51,8 @@ class NoteCardAdapter(
         val oldIds = selectedIds
         if (oldIds == newSelectedIds) return
         selectedIds = newSelectedIds
-        currentList.forEachIndexed { index, note ->
+        currentList.forEachIndexed { index, item ->
+            val note = (item as? NoteBoardItem.Card)?.note ?: return@forEachIndexed
             val wasSelected = note.id in oldIds
             val isSelected = note.id in newSelectedIds
             if (wasSelected != isSelected) {
@@ -172,26 +176,73 @@ class NoteCardAdapter(
     // Adapter overrides
     // -----------------------------------------------------------------------
 
-    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): NoteViewHolder {
-        val binding = ItemNoteCardBinding.inflate(
-            LayoutInflater.from(parent.context), parent, false
-        )
-        return NoteViewHolder(binding)
+    fun submitNotes(notes: List<NoteEntity>) {
+        submitList(buildNoteBoardItems(notes))
     }
 
-    override fun onBindViewHolder(holder: NoteViewHolder, position: Int) {
-        holder.bind(getItem(position))
+    fun noteForId(id: Long): NoteEntity? =
+        currentList.asSequence().filterIsInstance<NoteBoardItem.Card>()
+            .firstOrNull { it.note.id == id }?.note
+
+    override fun getItemViewType(position: Int): Int =
+        if (getItem(position) is NoteBoardItem.Header) TYPE_HEADER else TYPE_NOTE
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+        val inflater = LayoutInflater.from(parent.context)
+        return if (viewType == TYPE_HEADER) {
+            HeaderViewHolder(ItemNoteSectionBinding.inflate(inflater, parent, false))
+        } else {
+            NoteViewHolder(ItemNoteCardBinding.inflate(inflater, parent, false))
+        }
     }
 
-    // -----------------------------------------------------------------------
-    // DiffUtil
-    // -----------------------------------------------------------------------
+    override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+        val item = getItem(position)
+        // Set full-span BEFORE StaggeredGridLayoutManager measures the item.
+        // This forces the next section to start below every card in the previous one.
+        val params = holder.itemView.layoutParams as? StaggeredGridLayoutManager.LayoutParams
+            ?: StaggeredGridLayoutManager.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        params.isFullSpan = item is NoteBoardItem.Header
+        holder.itemView.layoutParams = params
+        when (item) {
+            is NoteBoardItem.Card -> (holder as NoteViewHolder).bind(item.note)
+            is NoteBoardItem.Header -> (holder as HeaderViewHolder).bind(item)
+        }
+    }
 
-    companion object DiffCallback : DiffUtil.ItemCallback<NoteEntity>() {
-        override fun areItemsTheSame(oldItem: NoteEntity, newItem: NoteEntity) =
-            oldItem.id == newItem.id
+    private class HeaderViewHolder(private val binding: ItemNoteSectionBinding) :
+        RecyclerView.ViewHolder(binding.root) {
+        fun bind(item: NoteBoardItem.Header) {
+            binding.tvSectionTitle.setText(when (item.section) {
+                NoteSection.FAVORITES -> R.string.notes_favorites
+                NoteSection.OTHER -> R.string.notes_other
+            })
+            binding.sectionDivider.visibility = if (item.separated) View.VISIBLE else View.GONE
+            val density = binding.root.resources.displayMetrics.density
+            val top = ((if (item.separated) 24 else 8) * density + 0.5f).toInt()
+            binding.root.setPadding(
+                binding.root.paddingLeft, top, binding.root.paddingRight, binding.root.paddingBottom
+            )
+            ViewCompat.setAccessibilityHeading(binding.tvSectionTitle, true)
+        }
+    }
 
-        override fun areContentsTheSame(oldItem: NoteEntity, newItem: NoteEntity) =
+    companion object DiffCallback : DiffUtil.ItemCallback<NoteBoardItem>() {
+        private const val TYPE_HEADER = 1
+        private const val TYPE_NOTE = 2
+
+        override fun areItemsTheSame(oldItem: NoteBoardItem, newItem: NoteBoardItem): Boolean =
+            when {
+                oldItem is NoteBoardItem.Card && newItem is NoteBoardItem.Card ->
+                    oldItem.note.id == newItem.note.id
+                oldItem is NoteBoardItem.Header && newItem is NoteBoardItem.Header ->
+                    oldItem.section == newItem.section
+                else -> false
+            }
+
+        override fun areContentsTheSame(oldItem: NoteBoardItem, newItem: NoteBoardItem) =
             oldItem == newItem
     }
 }

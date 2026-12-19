@@ -18,6 +18,7 @@
     <!-- Notes List & Drawer -->
     <string name="notes_all">All Notes</string>
     <string name="notes_favorites">Favorites</string>
+    <string name="notes_other">Other notes</string>
     <string name="notes_empty">No notes yet.\nTap + to create one.</string>
     <string name="notes_empty_search">No notes match your search.</string>
     <string name="notes_empty_category">No notes in this category.</string>

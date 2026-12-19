@@ -1,4 +1,4 @@
-# KeepNotes Design Preview 0.3
+# KeepNotes Design Preview 0.4
 
 Experimenteller Designentwurf auf Basis von KeepNotes for Nextcloud 1.2.1, Upstream-Commit
 `017df7ef0bfba410da1f50db2b006197470a6e2f` (17.12.2026).
@@ -24,7 +24,8 @@ Dieses Projekt ist nicht mit dem offiziellen Entwickler verbunden. Der Status vo
 - Das Kacheldesign bleibt eine lokale App-Einstellung. **Notizfarben werden immer als Bestandteil des vollständigen Markdown-Dokuments synchronisiert**. Die Farbe wird aus dem letzten eigenständigen Kommentar `<!-- ncnotes:color=sage -->` gelesen und bei Standardfarbe entfernt. Die App blendet den Kommentar im Editor und in der Vorschau aus, behält ihn aber bei normalen Text-/Checklistenänderungen bei. Die Nextcloud-Instanz muss den Farbwert nicht interpretieren; sie speichert die Markdown-Datei. Andere Markdown-Clients können den Kommentar beim Speichern entfernen.
 - Auch offline geänderte Farben werden im vollständigen Markdown in Room gespeichert und für die nächste Synchronisation vorgemerkt. Neue und anderweitig bearbeitete Notizen werden als vollständiger Inhalt mitsamt Farbe übertragen. Für reine Farbänderungen an bereits synchronisierten Notizen wird der aktuelle Serverinhalt gelesen und mit geändertem Kommentar als vollständiges `content`-Feld per If-Match geschrieben (Notes API 1.2). Bei Konflikten, fehlender Verbindung oder Schreibschutz bleibt die Änderung vorgemerkt und die App markiert sie als nicht synchronisiert. Die allgemeine Konfliktbehandlung für gleichzeitige Textänderungen stammt weiterhin aus dem Upstream-Projekt.
 - Bei einem unvollständigen Markdown-Codeblock wird eine neue Farbspeicherung verweigert, weil der Metadaten-Kommentar sonst als Inhalt interpretiert werden könnte. Der bestehende Kommentar bleibt bei normalen Textänderungen erhalten; ein unvollständiger Codeblock kann ihn bis zur Korrektur sichtbar machen.
-- Durch die neue permanente Suchleiste suchst du ohne zuvor ein Menüsymbol anzutippen. Die bestehende serverunabhängige Suche bleibt erhalten.
+- Durch die neue permanente Suchleiste suchst du ohne zuvor ein Menüsymbol anzutippen. Die bestehende serverunabhängige Suche bleibt erhalten. Die Zurück-Geste leert eine aktive Suche und zeigt die vorherige Übersicht. Eine Mehrfachauswahl wird zuerst aufgehoben. Bei sichtbarer Android-Tastatur kann das System die erste Geste zum Schließen der Tastatur verwenden.
+- Favoriten stehen in einem eigenen Abschnitt oberhalb der sonstigen Notizen (auch in Suchergebnissen und Kategorien). Bei zwei Abschnitten trennt eine durchgehende Linie mit zusätzlichem vertikalem Abstand die Gruppen; leere Abschnitte werden nicht angezeigt.
 - Die Checklisten haben in modernen Stilen weniger vertikalen Textabstand, bei weiterhin mindestens 48 dp Zeilenhöhe.
 
 ## Testcheckliste vor einem Pull Request
@@ -34,7 +35,7 @@ Dieses Projekt ist nicht mit dem offiziellen Entwickler verbunden. Der Status vo
 3. Alle vier Stile in Hell-, Dunkel- und Systemmodus prüfen (auch große Systemschrift, schmale Displays, leere Titel und lange Kategorien).
 4. Einzelne und mehrere Notizen einfärben; als Standard zurücksetzen. Scrollen und Recycling kontrollieren.
 5. App vollständig beenden und neu starten: Stil und Farbe müssen erhalten bleiben; Notiz bearbeiten/synchronisieren und erneut prüfen.
-6. Suche nach Text, Löschen der Suche, Zurück aus Editor, Kategorien und Favoriten testen.
+6. Suche nach Text, Zurück-Geste bei aktiver Suche (auch ohne Treffer), Löschen der Suche, Zurück aus Editor, Kategorien und Favoriten testen. Bei ungerader Favoritenanzahl bzw. unterschiedlich hohen Karten prüfen, dass der zweite Abschnitt erst unter allen Favoriten beginnt; Favoritenstatus ändern und die Einordnung prüfen.
 7. Mehrfachauswahl, Löschdialog, Checklisten-Abhaken, Drag-and-drop der Checklistenpunkte und Einrückung prüfen.
 8. Logout und Login: lokale Farbdaten dürfen nicht dem neuen Konto zugeordnet werden.
 9. Eine bereits synchronisierte Testnotiz einfärben; Markdown-Datei am Server öffnen und genau einen Kommentar kontrollieren. Auf einem zweiten Gerät synchronisieren und dieselbe Farbe prüfen. Notiz in beiden Clients bearbeiten und überprüfen, ob der Kommentar erhalten bleibt. Standardfarbe wählen und kontrollieren, dass ausschließlich der Kommentar entfernt wird.

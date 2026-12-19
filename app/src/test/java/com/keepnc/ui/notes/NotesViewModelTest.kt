@@ -130,6 +130,29 @@ class NotesViewModelTest {
         assertEquals(NotesFilter.Favorites, viewModel.currentFilter.value)
     }
 
+    @Test
+    fun `back resets active search to all notes before allowing default navigation`() = runTest {
+        viewModel.setFilter(NotesFilter.All)
+        viewModel.setSearchQuery("milk")
+        assertEquals(NotesFilter.Search("milk"), viewModel.currentFilter.value)
+        assertEquals(BoardBackAction.CLEARED_SEARCH, viewModel.handleBoardBack())
+        assertEquals(NotesFilter.All, viewModel.currentFilter.value)
+        assertEquals(BoardBackAction.DEFAULT, viewModel.handleBoardBack())
+    }
+
+    @Test
+    fun `back clears selection before search then restores drawer filter`() = runTest {
+        val category = NotesFilter.ByCategory("Work")
+        viewModel.setFilter(category)
+        viewModel.setSearchQuery("test")
+        viewModel.toggleSelection(1L)
+        assertEquals(BoardBackAction.CLEARED_SELECTION, viewModel.handleBoardBack())
+        assertTrue(viewModel.selectedNoteIds.value.isEmpty())
+        assertEquals(NotesFilter.Search("test"), viewModel.currentFilter.value)
+        assertEquals(BoardBackAction.CLEARED_SEARCH, viewModel.handleBoardBack())
+        assertEquals(category, viewModel.currentFilter.value)
+    }
+
     private class FakeNoteDao : NoteDao {
         val notes = mutableMapOf<Long, NoteEntity>()
 
