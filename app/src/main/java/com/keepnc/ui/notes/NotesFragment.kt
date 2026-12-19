@@ -112,6 +112,7 @@ class NotesFragment : Fragment() {
         observeUiState()
         observeSelectionState()
         observeSyncState()
+        observeFavoritePreviews()
         observeCardFontSize()
         observeBoardAppearance()
         setupBoardSearch()
@@ -125,6 +126,8 @@ class NotesFragment : Fragment() {
                     if (isSelectionMode()) {
                         selectionArmed = false
                         viewModel.toggleSelection(note.id)
+                    } else if (note.id in viewModel.pendingFavorites.value) {
+                        Snackbar.make(binding.root, R.string.favorite_wait, Snackbar.LENGTH_SHORT).show()
                     } else {
                         findNavController().navigate(
                             R.id.action_notesFragment_to_editorFragment,
@@ -136,13 +139,17 @@ class NotesFragment : Fragment() {
             onNoteLongClick = { note ->
                 // Filtered subsets cannot represent absolute board slots. Keep selection available.
                 if (!dragging && !orderSaving) {
-                    selectionArmed = false
-                    viewModel.toggleSelection(note.id)
+                    if (canSortBoard() && !isSelectionMode() && viewModel.pendingFavorites.value.isNotEmpty()) {
+                        Snackbar.make(binding.root, R.string.favorite_wait, Snackbar.LENGTH_SHORT).show()
+                    } else {
+                        selectionArmed = false
+                        viewModel.toggleSelection(note.id)
+                    }
                 }
                 true
             },
             onFavoriteClick = { note ->
-                if (!dragging && !orderSaving) viewModel.setNoteFavorite(note.id, !note.favorite)
+                if (!dragging && !orderSaving) viewModel.toggleNoteFavorite(note.id, note.favorite)
             },
             cardFontSize = settingsStorage.getCardFontSize(),
             cardStyle = settingsStorage.getCardStyle(),
@@ -271,6 +278,24 @@ class NotesFragment : Fragment() {
         }
     }
 
+    private fun observeFavoritePreviews() {
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    viewModel.pendingFavorites.collect { changes ->
+                        adapter.updateFavoritePreviews(changes)
+                        requireActivity().invalidateOptionsMenu()
+                    }
+                }
+                launch {
+                    viewModel.favoriteErrors.collect { message ->
+                        Snackbar.make(binding.root, message, Snackbar.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+    }
+
     private fun observeCardFontSize() {
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -368,7 +393,7 @@ class NotesFragment : Fragment() {
         selectionArmed || viewModel.selectedNoteIds.value.isNotEmpty()
 
     private fun canStartBoardDrag(): Boolean =
-        canSortBoard() && !dragging && !orderSaving && !isSelectionMode()
+        canSortBoard() && !dragging && !orderSaving && !isSelectionMode() && viewModel.pendingFavorites.value.isEmpty()
 
     private fun refreshBoardControls() {
         if (_binding == null) return
@@ -401,7 +426,7 @@ class NotesFragment : Fragment() {
     }
 
     private fun showPositionDialog(note: NoteEntity) {
-        if (orderSaving || dragging || !canSortBoard()) return
+        if (orderSaving || dragging || !canSortBoard() || viewModel.pendingFavorites.value.isNotEmpty()) return
         val group = adapter.groupFor(note)
         val current = group.indexOfFirst { it.id == note.id }
         if (current < 0) return
@@ -447,7 +472,7 @@ class NotesFragment : Fragment() {
         preview: BoardDragSession.Preview? = null,
         change: suspend () -> BoardOrderResult
     ) {
-        if (orderSaving || !canSortBoard() || (session == null && dragging)) {
+        if (orderSaving || !canSortBoard() || (session == null && (dragging || viewModel.pendingFavorites.value.isNotEmpty()))) {
             if (session != null) adapter.finishDragPreview()
             return
         }
@@ -563,7 +588,7 @@ class NotesFragment : Fragment() {
                 val isSelectionMode = isSelectionMode()
                 val busy = dragging || orderSaving
                 menu.findItem(R.id.action_select_notes)?.isVisible = !isSelectionMode && !busy
-                menu.findItem(R.id.action_board_position)?.isVisible = selectedCount == 1 && canSortBoard() && !busy
+                menu.findItem(R.id.action_board_position)?.isVisible = selectedCount == 1 && canSortBoard() && !busy && viewModel.pendingFavorites.value.isEmpty()
                 menu.findItem(R.id.action_card_accent)?.isVisible = selectedCount > 0 && !busy
                 menu.findItem(R.id.action_sync)?.isVisible = !isSelectionMode && !busy
                 menu.findItem(R.id.action_delete_selected)?.isVisible = selectedCount > 0 && !busy

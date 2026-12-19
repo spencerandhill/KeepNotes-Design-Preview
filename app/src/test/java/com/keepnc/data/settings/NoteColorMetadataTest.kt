@@ -59,4 +59,34 @@ class NoteColorMetadataTest {
         assertEquals(text, NoteColorMetadata.split(text).body)
         assertNull(NoteColorMetadata.withOrder(text, "v1:o:1:1,2"))
     }
+    @Test
+    fun `two section positions coexist inside one hidden comment and reset independently`() {
+        val body = "Note"
+        val other = BoardPlacement(false, 1, setOf(11L, 12L, 13L))
+        val favorite = BoardPlacement(true, 0, setOf(11L, 20L))
+        val colored = NoteColorMetadata.withAccent(body, CardAccent.SAGE)!!
+        val first = NoteColorMetadata.withPlacement(colored, false, other)!!
+        assertEquals(other.encode(), NoteColorMetadata.split(first).order)
+        val both = NoteColorMetadata.withPlacement(first, true, favorite)!!
+        assertEquals("v2:o:1:11,12,13.f:0:11,20", NoteColorMetadata.split(both).order)
+        assertEquals(body, NoteColorMetadata.split(both).body)
+        assertEquals(CardAccent.SAGE, NoteColorMetadata.accent(both))
+        assertEquals(other, NoteColorMetadata.placement(both, false))
+        assertEquals(favorite, NoteColorMetadata.placement(both, true))
+        val edited = NoteColorMetadata.preserveForEdit(both, "Edited")
+        assertEquals(other, NoteColorMetadata.placement(edited, false))
+        assertEquals(favorite, NoteColorMetadata.placement(edited, true))
+        val reset = NoteColorMetadata.withPlacement(edited, true, null)!!
+        assertEquals(other.encode(), NoteColorMetadata.split(reset).order)
+        assertNull(NoteColorMetadata.placement(reset, true))
+        assertEquals(other, NoteColorMetadata.placement(reset, false))
+    }
+
+    @Test
+    fun `unknown order versions stay intact rather than being silently replaced`() {
+        val content = NoteColorMetadata.withOrder("Note", "v99:future")!!
+        assertNull(NoteColorMetadata.withPlacement(content, false, BoardPlacement(false, 0, setOf(1L))))
+        assertNull(NoteColorMetadata.withPlacement(content, false, null))
+        assertEquals("v99:future", NoteColorMetadata.split(content).order)
+    }
 }

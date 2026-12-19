@@ -46,7 +46,7 @@ internal class BoardDragSession(
         // Validate that Markdown can actually hold every reservation before showing a valid target.
         val changed = original.map { note ->
             val placement = plan[note.id] ?: return@map note
-            val content = NoteColorMetadata.withOrder(note.content, placement.encode())
+            val content = NoteColorMetadata.withPlacement(note.content, placement.favorite, placement)
                 ?: return Preview(slot, original, null, Blocked.INVALID_CONTENT)
             if (content == note.content) note else note.copy(content = content, syncStatus =
                 if (note.serverId == null) SyncStatus.DIRTY else note.syncStatus.withMetadataChange(order = true))

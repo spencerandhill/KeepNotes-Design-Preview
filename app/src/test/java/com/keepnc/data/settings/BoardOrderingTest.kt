@@ -13,7 +13,7 @@ class BoardOrderingTest {
     private fun apply(notes: List<NoteEntity>, plan: BoardOrdering.MovePlan): List<NoteEntity> {
         val changes = (plan as BoardOrdering.MovePlan.Changes).placements
         return notes.map { n -> changes[n.id]?.let {
-            n.copy(content = NoteColorMetadata.withOrder(n.content, it.encode())!!)
+            n.copy(content = NoteColorMetadata.withPlacement(n.content, it.favorite, it)!!)
         } ?: n }
     }
 
@@ -61,6 +61,33 @@ class BoardOrderingTest {
         assertEquals(BoardOrdering.MovePlan.Rejected, BoardOrdering.planDrop(notes, 1, 3, false))
         val toggled = moved.map { if (it.id == 2L) it.copy(favorite = true) else it }
         assertEquals(listOf(3L,2L,6L,7L,1L), ids(toggled))
+    }
+
+    @Test
+    fun `favorite and normal sections remember independent reservations when starred repeatedly`() {
+        val notes = listOf(note(1,10), note(2,20), note(3,30), note(4,40,true), note(5,50,true))
+        val normal = apply(notes, BoardOrdering.planPosition(notes, 1, 1))
+        assertEquals(listOf(5L,4L,3L,1L,2L), ids(normal))
+        val starred = normal.map { if (it.id == 1L) it.copy(favorite = true) else it }
+        assertEquals(listOf(5L,4L,1L,3L,2L), ids(starred))
+        val favoriteOrder = apply(starred, BoardOrdering.planPosition(starred, 1, 0))
+        assertEquals(listOf(1L,5L,4L,3L,2L), ids(favoriteOrder))
+        val content = favoriteOrder.first { it.id == 1L }.content
+        assertEquals(1, NoteColorMetadata.placement(content, false)?.slot)
+        assertEquals(0, NoteColorMetadata.placement(content, true)?.slot)
+        val unstarred = favoriteOrder.map { if (it.id == 1L) it.copy(favorite = false) else it }
+        assertEquals(ids(normal), ids(unstarred))
+        val again = unstarred.map { if (it.id == 1L) it.copy(favorite = true) else it }
+        assertEquals(ids(favoriteOrder), ids(again))
+    }
+
+    @Test
+    fun `unpositioned notes return to chronological position when unstarred`() {
+        val notes = listOf(note(1,10), note(2,20), note(3,30), note(4,40,true))
+        val starred = notes.map { if (it.id == 2L) it.copy(favorite = true) else it }
+        assertEquals(listOf(4L,2L,3L,1L), ids(starred))
+        val unstarred = starred.map { if (it.id == 2L) it.copy(favorite = false) else it }
+        assertEquals(ids(notes), ids(unstarred))
     }
 
     @Test

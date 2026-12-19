@@ -22,6 +22,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -437,6 +438,36 @@ class NotesRepositoryTest {
         assertTrue(repository.syncWithServer().isSuccess)
         assertTrue(fakeApi.remoteNotes.single().favorite)
         assertEquals("New note", fakeApi.remoteNotes.single().content)
+    }
+
+    @Test
+    fun `repository restores both manually remembered group positions and reset affects one group only`() = runTest(testDispatcher) {
+        val notes = listOf(
+            NoteEntity(id = 1L, serverId = 101L, content = "One", modified = 10L, syncStatus = SyncStatus.SYNCED),
+            NoteEntity(id = 2L, serverId = 102L, content = "Two", modified = 20L, syncStatus = SyncStatus.SYNCED),
+            NoteEntity(id = 3L, serverId = 103L, content = "Three", modified = 30L, favorite = true, syncStatus = SyncStatus.SYNCED)
+        )
+        notes.forEach {
+            fakeDao.notes[it.id] = it
+            fakeApi.remoteNotes.add(NoteDto(id = it.serverId!!, content = it.content, modified = it.modified,
+                favorite = it.favorite, etag = "initial-${it.id}"))
+        }
+        assertEquals(BoardOrderResult.SAVED, repository.setBoardPosition(1L, 0))
+        val normal = fakeDao.notes[1L]!!.content
+        assertTrue(repository.setNoteFavorite(1L, true))
+        assertEquals(normal, fakeDao.notes[1L]!!.content)
+        assertEquals(BoardOrderResult.SAVED, repository.setBoardPosition(1L, 0))
+        val dual = fakeDao.notes[1L]!!.content
+        assertEquals(0, com.keepnc.data.settings.NoteColorMetadata.placement(dual, false)?.slot)
+        assertEquals(0, com.keepnc.data.settings.NoteColorMetadata.placement(dual, true)?.slot)
+        assertTrue(repository.setNoteFavorite(1L, false))
+        assertEquals(listOf(3L,1L,2L), com.keepnc.data.settings.BoardOrdering.sort(fakeDao.notes.values.toList()).map { it.id })
+        assertTrue(repository.syncWithServer().isSuccess)
+        assertEquals(dual, fakeApi.remoteNotes.first { it.id == 101L }.content)
+        assertEquals(10L, fakeApi.remoteNotes.first { it.id == 101L }.modified)
+        assertEquals(BoardOrderResult.SAVED, repository.resetBoardPosition(1L))
+        assertNull(com.keepnc.data.settings.NoteColorMetadata.placement(fakeDao.notes[1L]!!.content, false))
+        assertNotNull(com.keepnc.data.settings.NoteColorMetadata.placement(fakeDao.notes[1L]!!.content, true))
     }
 
     private class FakeNoteDao : NoteDao {

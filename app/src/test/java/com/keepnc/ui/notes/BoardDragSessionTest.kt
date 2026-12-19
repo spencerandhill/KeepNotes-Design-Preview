@@ -65,4 +65,17 @@ class BoardDragSessionTest {
         assertEquals(BoardDragSession.Blocked.INVALID_CONTENT,
             BoardDragSession(invalid, BoardDragCard(1, false)).hover(0).blocked)
     }
+    @Test
+    fun `reordering in favorites retains the dormant normal position`() {
+        val previous = board().map {
+            if (it.id == 1L) it.copy(content = NoteColorMetadata.withOrder(it.content, "v1:o:1:101,102,103,104")!!, favorite = true)
+            else it
+        }.let(BoardOrdering::sort)
+        val drag = BoardDragSession(previous, BoardDragCard(1, true))
+        val preview = drag.hover(0)
+        assertTrue(preview.valid)
+        val content = preview.proposedNotes!!.first { it.id == 1L }.content
+        assertEquals(1, NoteColorMetadata.placement(content, false)?.slot)
+        assertEquals(0, NoteColorMetadata.placement(content, true)?.slot)
+    }
 }

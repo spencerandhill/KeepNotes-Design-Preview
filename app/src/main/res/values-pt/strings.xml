@@ -191,4 +191,6 @@
     <string name="action_select_notes">Selecionar notas</string>
     <string name="favorite_add">Adicionar aos favoritos</string>
     <string name="favorite_remove">Remover dos favoritos</string>
+    <string name="favorite_undo">Desfazer alteração de favorito</string>
+    <string name="favorite_wait">A aplicar alteração de favorito…</string>
 </resources>

@@ -191,4 +191,6 @@
     <string name="action_select_notes">Notizen auswählen</string>
     <string name="favorite_add">Zu Favoriten hinzufügen</string>
     <string name="favorite_remove">Aus Favoriten entfernen</string>
+    <string name="favorite_undo">Favoritenänderung rückgängig machen</string>
+    <string name="favorite_wait">Favoritenänderung wird übernommen…</string>
 </resources>

@@ -133,19 +133,11 @@ class NotesViewModel @Inject constructor(
         }
     }
 
-    /** Local-first star toggle. The repository merges only the favorite flag on the server. */
-    fun setNoteFavorite(id: Long, favorite: Boolean) {
-        viewModelScope.launch {
-            try {
-                if (repository.setNoteFavorite(id, favorite)) repository.triggerBackgroundSync()
-                else _syncError.emit("Favorite change could not be saved")
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                _syncError.emit(failure.message ?: "Favorite change could not be saved")
-            }
-        }
-    }
+    /** The repository owns the undo timer so it also works across screen recreation. */
+    val pendingFavorites = repository.pendingFavorites
+    val favoriteErrors = repository.favoriteErrors
+
+    fun toggleNoteFavorite(id: Long, actual: Boolean) = repository.toggleNoteFavorite(id, actual)
 
     suspend fun setSyncedCardAccent(ids: Set<Long>, accent: CardAccent): Set<Long> {
         val failed = ids.filterNot { repository.setCardAccent(it, accent) }.toSet()

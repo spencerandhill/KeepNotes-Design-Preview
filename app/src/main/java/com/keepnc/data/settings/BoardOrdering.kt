@@ -11,7 +11,7 @@ object BoardOrdering {
         .thenByDescending { it.serverId ?: it.id }.thenByDescending { it.id }
 
     fun activePlacement(note: NoteEntity): BoardPlacement? =
-        NoteColorMetadata.placement(note.content)?.takeIf { it.favorite == note.favorite }
+        NoteColorMetadata.placement(note.content, note.favorite)
 
     fun sort(notes: List<NoteEntity>): List<NoteEntity> {
         val (favorites, others) = notes.sortedWith(byDate).partition { it.favorite }

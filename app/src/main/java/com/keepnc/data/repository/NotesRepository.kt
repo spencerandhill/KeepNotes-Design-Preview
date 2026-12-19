@@ -23,6 +23,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -72,6 +74,18 @@ class NotesRepository @Inject constructor(
         CoroutineScope(SupervisorJob() + ioDispatcher)
     }
     var backgroundScope: CoroutineScope? = null
+
+    private val _favoriteErrors = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val favoriteErrors = _favoriteErrors.asSharedFlow()
+    private val favoriteQueue = FavoriteToggleQueue(
+        scope = { backgroundScope ?: defaultBackgroundScope },
+        commit = { id, target, begin -> setNoteFavorite(id, target, begin) },
+        onSaved = { triggerBackgroundSync() },
+        onFailure = { _favoriteErrors.tryEmit(it) }
+    )
+    val pendingFavorites = favoriteQueue.pending
+
+    fun toggleNoteFavorite(id: Long, actual: Boolean) = favoriteQueue.toggle(id, actual)
 
     private val backgroundSyncActive = AtomicBoolean(false)
     private val resyncRequested = AtomicBoolean(false)
@@ -164,8 +178,11 @@ class NotesRepository @Inject constructor(
     }
 
     /** Change the native Nextcloud favorite field, without editing the text or its timestamp. */
-    suspend fun setNoteFavorite(id: Long, favorite: Boolean): Boolean = withContext(ioDispatcher) {
+    suspend fun setNoteFavorite(
+        id: Long, favorite: Boolean, beginCommit: () -> Boolean = { true }
+    ): Boolean = withContext(ioDispatcher) {
         syncMutex.withLock {
+            if (!beginCommit()) return@withLock false
             val local = noteDao.getNoteById(id) ?: return@withLock false
             if (local.syncStatus == SyncStatus.PENDING_DELETE) return@withLock false
             if (local.favorite == favorite) return@withLock true
@@ -206,7 +223,7 @@ class NotesRepository @Inject constructor(
             val changed = mutableListOf<NoteEntity>()
             for ((id, placement) in plan) {
                 val local = noteDao.getNoteById(id) ?: return@withLock BoardOrderResult.UNCHANGED
-                val updated = NoteColorMetadata.withOrder(local.content, placement.encode())
+                val updated = NoteColorMetadata.withPlacement(local.content, placement.favorite, placement)
                     ?: return@withLock BoardOrderResult.INVALID_CONTENT
                 if (updated != local.content) {
                     changed.add(local.copy(content = updated, syncStatus =
@@ -224,7 +241,7 @@ class NotesRepository @Inject constructor(
         syncMutex.withLock {
             val local = noteDao.getNoteById(id) ?: return@withLock BoardOrderResult.UNCHANGED
             if (local.syncStatus == SyncStatus.PENDING_DELETE) return@withLock BoardOrderResult.UNCHANGED
-            val updated = NoteColorMetadata.withOrder(local.content, null)
+            val updated = NoteColorMetadata.withPlacement(local.content, local.favorite, null)
                 ?: return@withLock BoardOrderResult.INVALID_CONTENT
             if (updated == local.content) return@withLock BoardOrderResult.UNCHANGED
             noteDao.update(local.copy(content = updated, syncStatus =
@@ -285,6 +302,7 @@ class NotesRepository @Inject constructor(
      * - Otherwise, mark as [SyncStatus.PENDING_DELETE] so the worker can call DELETE on the API.
      */
     suspend fun deleteNote(id: Long) = withContext(ioDispatcher) {
+        favoriteQueue.cancel(id)
         val existing = noteDao.getNoteById(id) ?: return@withContext
         if (existing.serverId == null) {
             noteDao.deleteById(id)
@@ -494,6 +512,7 @@ class NotesRepository @Inject constructor(
      * Used on logout or account switch.
      */
     suspend fun clearAllLocalNotes() = withContext(ioDispatcher) {
+        favoriteQueue.cancelAll()
         syncMutex.withLock {
             noteDao.clearAll()
             settingsStorage.setNotesPath(null)

@@ -9,7 +9,7 @@ import org.commonmark.parser.Parser
  * including examples in fenced code, is never interpreted as application metadata.
  */
 object NoteColorMetadata {
-    private val suffix = Regex("(?:\\r?\\n){2}<!-- ncnotes:(color|order)=([a-z0-9_:,.-]{1,65000}) -->[ \\t]*(?:\\r?\\n)*\\z")
+    private val suffix = Regex("(?:\\r?\\n){2}<!-- ncnotes:(color|order)=([a-z0-9_:,.-]{1,125000}) -->[ \\t]*(?:\\r?\\n)*\\z")
     private val colorKey = Regex("[a-z0-9_-]{1,32}")
     private val parser = Parser.builder().build()
     data class Parts(val body: String, val key: String?, val order: String? = null)
@@ -33,6 +33,17 @@ object NoteColorMetadata {
 
     fun accent(content: String): CardAccent = CardAccent.fromKey(split(content).key)
     fun placement(content: String): BoardPlacement? = BoardPlacement.decode(split(content).order)
+
+    fun placement(content: String, favorite: Boolean): BoardPlacement? =
+        BoardPlacements.decode(split(content).order)?.forGroup(favorite)
+
+    /** Change or clear only the reservation in this section, retaining the other section's history. */
+    fun withPlacement(content: String, favorite: Boolean, placement: BoardPlacement?): String? {
+        val parts = split(content)
+        val current = BoardPlacements.decode(parts.order) ?: return null
+        val order = current.withGroup(favorite, placement).encode()
+        return if (parts.order == order) content else replace(parts.copy(order = order))
+    }
 
     fun withAccent(content: String, accent: CardAccent): String? =
         withColorKey(content, accent.key.takeUnless { accent == CardAccent.DEFAULT })

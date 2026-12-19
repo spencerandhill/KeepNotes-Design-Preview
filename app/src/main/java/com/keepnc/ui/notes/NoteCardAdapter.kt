@@ -18,6 +18,7 @@ import com.google.android.material.color.MaterialColors
 import com.keepnc.R
 import com.keepnc.data.local.NoteEntity
 import com.keepnc.data.local.SyncStatus
+import com.keepnc.data.repository.PendingFavoriteChange
 import com.keepnc.data.settings.FontSizePreset
 import com.keepnc.data.settings.CardStyle
 import com.keepnc.data.settings.CardAccent
@@ -56,6 +57,19 @@ class NoteCardAdapter(
 
     init { setHasStableIds(true) }
 
+    private var pendingFavorites: Map<Long, PendingFavoriteChange> = emptyMap()
+
+    /** Redraw only the star: do not touch the cards' group membership or order. */
+    fun updateFavoritePreviews(changes: Map<Long, PendingFavoriteChange>) {
+        val previous = pendingFavorites
+        if (previous == changes) return
+        pendingFavorites = changes
+        items.forEachIndexed { index, item ->
+            val id = (item as? NoteBoardItem.Card)?.note?.id ?: return@forEachIndexed
+            if (previous[id] != changes[id]) notifyItemChanged(index, FAVORITE_PAYLOAD)
+        }
+    }
+
     private var selectedIds: Set<Long> = emptySet()
     fun updateSelection(newSelectedIds: Set<Long>) {
         val oldIds = selectedIds
@@ -83,6 +97,8 @@ class NoteCardAdapter(
 
         private var normalStroke = 0
         private var normalWidth = 0
+        private var starForeground = 0
+        private var starSecondary = 0
 
         fun bind(note: NoteEntity) {
             val card = binding.root
@@ -144,16 +160,8 @@ class NoteCardAdapter(
                 binding.tvCategory.text = note.category
             }
 
-            // Favourite / pin icon
+            // The star's appearance can change independently of the card's saved favorite group.
             binding.ivFavorite.visibility = View.VISIBLE
-            binding.ivFavorite.setImageResource(
-                if (note.favorite) R.drawable.ic_star_filled else R.drawable.ic_star_outline
-            )
-
-            binding.ivFavorite.contentDescription = card.context.getString(
-                if (note.favorite) R.string.favorite_remove else R.string.favorite_add
-            )
-            binding.ivFavorite.isSelected = note.favorite
             binding.ivFavorite.setOnClickListener { onFavoriteClick(note) }
 
             // Sync indicator dot — visible when the note has local unsaved changes
@@ -186,7 +194,9 @@ class NoteCardAdapter(
             binding.tvTitle.setTextColor(foreground)
             binding.tvContent.setTextColor(secondary)
             binding.tvContent.setLinkTextColor(if (customAccent) foreground else MaterialColors.getColor(card, com.google.android.material.R.attr.colorPrimary))
-            binding.ivFavorite.setColorFilter(if (note.favorite) foreground else secondary)
+            starForeground = foreground
+            starSecondary = secondary
+            bindFavoriteAppearance(note)
             card.isSelected = selected
 
             binding.root.setOnClickListener { onNoteClick(note) }
@@ -204,6 +214,22 @@ class NoteCardAdapter(
             normalStroke = card.strokeColor
             normalWidth = card.strokeWidth
             bindDragAppearance(note)
+        }
+
+        fun bindFavoriteAppearance(note: NoteEntity) {
+            val pending = pendingFavorites[note.id]
+            val favorite = pending?.target ?: note.favorite
+            val star = binding.ivFavorite
+            star.setImageResource(if (favorite) R.drawable.ic_star_filled else R.drawable.ic_star_outline)
+            star.isSelected = favorite
+            star.isEnabled = pending?.committing != true
+            star.setColorFilter(if (favorite) starForeground else starSecondary)
+            star.contentDescription = star.context.getString(when {
+                pending?.committing == true -> R.string.favorite_wait
+                pending != null -> R.string.favorite_undo
+                favorite -> R.string.favorite_remove
+                else -> R.string.favorite_add
+            })
         }
 
         /** A translucent card marks the actual destination (the floating shadow follows the finger). */
@@ -320,8 +346,9 @@ class NoteCardAdapter(
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int, payloads: MutableList<Any>) {
         val item = items[position]
         if (holder is NoteViewHolder && item is NoteBoardItem.Card &&
-            payloads.isNotEmpty() && payloads.all { it == DRAG_PAYLOAD }) {
-            holder.bindDragAppearance(item.note)
+            payloads.isNotEmpty() && payloads.all { it == DRAG_PAYLOAD || it == FAVORITE_PAYLOAD }) {
+            if (DRAG_PAYLOAD in payloads) holder.bindDragAppearance(item.note)
+            if (FAVORITE_PAYLOAD in payloads) holder.bindFavoriteAppearance(item.note)
         } else {
             super.onBindViewHolder(holder, position, payloads)
         }
@@ -366,6 +393,7 @@ class NoteCardAdapter(
 
     companion object DiffCallback : DiffUtil.ItemCallback<NoteBoardItem>() {
         private const val DRAG_PAYLOAD = "board-drag-appearance"
+        private const val FAVORITE_PAYLOAD = "board-favorite-preview"
         private const val TYPE_HEADER = 1
         private const val TYPE_NOTE = 2
 

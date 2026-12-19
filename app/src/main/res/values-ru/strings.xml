@@ -191,4 +191,6 @@
     <string name="action_select_notes">Выбрать заметки</string>
     <string name="favorite_add">Добавить в избранное</string>
     <string name="favorite_remove">Удалить из избранного</string>
+    <string name="favorite_undo">Отменить изменение избранного</string>
+    <string name="favorite_wait">Применяется изменение избранного…</string>
 </resources>
