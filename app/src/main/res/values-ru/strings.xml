@@ -188,4 +188,7 @@
     <string name="board_position_unchanged">Позиция не изменена. Выберите свободное место.</string>
     <string name="board_position_needs_sync">Сначала синхронизируйте новые заметки. До 3000 заметок в разделе.</string>
     <string name="board_position_invalid">Не удалось сохранить позицию. Проверьте содержимое заметки.</string>
+    <string name="action_select_notes">Выбрать заметки</string>
+    <string name="favorite_add">Добавить в избранное</string>
+    <string name="favorite_remove">Удалить из избранного</string>
 </resources>

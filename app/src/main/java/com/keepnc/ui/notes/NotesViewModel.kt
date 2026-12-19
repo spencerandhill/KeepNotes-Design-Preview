@@ -133,6 +133,20 @@ class NotesViewModel @Inject constructor(
         }
     }
 
+    /** Local-first star toggle. The repository merges only the favorite flag on the server. */
+    fun setNoteFavorite(id: Long, favorite: Boolean) {
+        viewModelScope.launch {
+            try {
+                if (repository.setNoteFavorite(id, favorite)) repository.triggerBackgroundSync()
+                else _syncError.emit("Favorite change could not be saved")
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                _syncError.emit(failure.message ?: "Favorite change could not be saved")
+            }
+        }
+    }
+
     suspend fun setSyncedCardAccent(ids: Set<Long>, accent: CardAccent): Set<Long> {
         val failed = ids.filterNot { repository.setCardAccent(it, accent) }.toSet()
         _selectedNoteIds.value = failed
@@ -154,6 +168,12 @@ class NotesViewModel @Inject constructor(
 
     private fun syncBoardChange(result: BoardOrderResult) {
         if (result == BoardOrderResult.SAVED) repository.triggerBackgroundSync()
+    }
+
+    /** A note can leave a filtered board immediately when its favorite is removed. */
+    fun retainSelection(visibleIds: Set<Long>) {
+        val selected = _selectedNoteIds.value
+        if (selected.any { it !in visibleIds }) _selectedNoteIds.value = selected.intersect(visibleIds)
     }
 
     fun clearSelection() {

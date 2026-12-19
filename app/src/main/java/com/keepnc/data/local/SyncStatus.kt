@@ -3,28 +3,35 @@ package com.keepnc.data.local
 /**
  * Tracks whether a note has been synced with the Nextcloud server.
  *
- * - SYNCED: note is identical to what the server has
- * - DIRTY: note was edited locally and needs to be pushed (optimistic update)
- * - COLOR_DIRTY / ORDER_DIRTY / COLOR_ORDER_DIRTY: metadata edits, merged into latest server Markdown
- * - PENDING_DELETE: note was deleted locally; if it has a serverId, delete it on server too
+ * DIRTY carries a full local text edit; the individual metadata states carry only the fields
+ * that need merging into the latest complete server document.
+ * Persisted by name, including the existing color/order states.
  */
-enum class SyncStatus {
+enum class SyncStatus(
+    val pendingColor: Boolean = false,
+    val pendingOrder: Boolean = false,
+    val pendingFavorite: Boolean = false
+) {
     SYNCED,
     DIRTY,
-    COLOR_DIRTY,
-    ORDER_DIRTY,
-    COLOR_ORDER_DIRTY,
+    COLOR_DIRTY(pendingColor = true),
+    ORDER_DIRTY(pendingOrder = true),
+    COLOR_ORDER_DIRTY(pendingColor = true, pendingOrder = true),
+    FAVORITE_DIRTY(pendingFavorite = true),
+    COLOR_FAVORITE_DIRTY(pendingColor = true, pendingFavorite = true),
+    ORDER_FAVORITE_DIRTY(pendingOrder = true, pendingFavorite = true),
+    COLOR_ORDER_FAVORITE_DIRTY(pendingColor = true, pendingOrder = true, pendingFavorite = true),
     PENDING_DELETE;
 
-    val pendingColor: Boolean get() = this == COLOR_DIRTY || this == COLOR_ORDER_DIRTY
-    val pendingOrder: Boolean get() = this == ORDER_DIRTY || this == COLOR_ORDER_DIRTY
-    val metadataDirty: Boolean get() = pendingColor || pendingOrder
+    val metadataDirty: Boolean get() = pendingColor || pendingOrder || pendingFavorite
 
-    fun withMetadataChange(color: Boolean = false, order: Boolean = false): SyncStatus = when {
-        this == DIRTY || this == PENDING_DELETE -> this
-        (color || pendingColor) && (order || pendingOrder) -> COLOR_ORDER_DIRTY
-        color || pendingColor -> COLOR_DIRTY
-        order || pendingOrder -> ORDER_DIRTY
-        else -> this
+    fun withMetadataChange(color: Boolean = false, order: Boolean = false, favorite: Boolean = false): SyncStatus {
+        if (this == DIRTY || this == PENDING_DELETE) return this
+        return entries.first {
+            it != DIRTY && it != PENDING_DELETE &&
+                it.pendingColor == (color || pendingColor) &&
+                it.pendingOrder == (order || pendingOrder) &&
+                it.pendingFavorite == (favorite || pendingFavorite)
+        }
     }
 }

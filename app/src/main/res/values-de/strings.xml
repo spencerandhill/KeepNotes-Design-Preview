@@ -188,4 +188,7 @@
     <string name="board_position_unchanged">Position unverändert. Wähle einen freien Platz.</string>
     <string name="board_position_needs_sync">Synchronisiere neue Notizen zuerst. Maximal 3000 Notizen pro Bereich.</string>
     <string name="board_position_invalid">Position konnte nicht sicher gespeichert werden. Prüfe den Notizinhalt.</string>
+    <string name="action_select_notes">Notizen auswählen</string>
+    <string name="favorite_add">Zu Favoriten hinzufügen</string>
+    <string name="favorite_remove">Aus Favoriten entfernen</string>
 </resources>

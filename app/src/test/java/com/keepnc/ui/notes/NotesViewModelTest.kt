@@ -184,8 +184,8 @@ class NotesViewModelTest {
     private class FakeNotesApi : NotesApi {
         override suspend fun getNotes(): List<NoteDto> = emptyList()
         override suspend fun getNote(id: Long): NoteDto = NoteDto(id = id)
-        override suspend fun createNote(note: NoteCreateRequest): NoteDto = NoteDto(id = 999L)
-        override suspend fun updateNote(id: Long, note: NoteUpdateRequest): NoteDto = NoteDto(id = id)
+        override suspend fun createNote(note: NoteCreateRequest): NoteDto = NoteDto(id = 999L, favorite = note.favorite)
+        override suspend fun updateNote(id: Long, note: NoteUpdateRequest): NoteDto = NoteDto(id = id, favorite = note.favorite)
         override suspend fun updateNoteContent(id: Long, etag: String, note: com.keepnc.data.remote.dto.NoteContentUpdateRequest): NoteDto =
             error("Color sync is not used in this test")
         override suspend fun deleteNote(id: Long) {}

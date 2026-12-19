@@ -188,4 +188,7 @@
     <string name="board_position_unchanged">Posición sin cambios. Elige un espacio libre.</string>
     <string name="board_position_needs_sync">Sincroniza primero las notas nuevas. Hasta 3000 notas por sección.</string>
     <string name="board_position_invalid">No se pudo guardar la posición. Comprueba el contenido.</string>
+    <string name="action_select_notes">Seleccionar notas</string>
+    <string name="favorite_add">Añadir a favoritos</string>
+    <string name="favorite_remove">Quitar de favoritos</string>
 </resources>

@@ -369,6 +369,76 @@ class NotesRepositoryTest {
         assertEquals("v1:o:0:101,102", com.keepnc.data.settings.NoteColorMetadata.split(fakeDao.notes[1L]!!.content).order)
     }
 
+    @Test
+    fun `favorite queues offline and merges native flag with entire latest Markdown without changing date`() = runTest(testDispatcher) {
+        val cached = "Cached body\n\n<!-- ncnotes:color=sage -->"
+        val latest = "Edited on browser\n\n<!-- ncnotes:color=rose -->\n\n<!-- ncnotes:order=v1:o:0:101 -->"
+        fakeDao.notes[1L] = NoteEntity(id = 1L, serverId = 101L, content = cached, modified = 10L,
+            etag = "old", syncStatus = SyncStatus.SYNCED)
+        fakeApi.remoteNotes.add(NoteDto(id = 101L, content = latest, category = "Work", modified = 25L, etag = "new"))
+        assertTrue(repository.setNoteFavorite(1L, true))
+        val queued = fakeDao.notes[1L]!!
+        assertTrue(queued.favorite)
+        assertEquals(cached, queued.content)
+        assertEquals(10L, queued.modified)
+        assertEquals(SyncStatus.FAVORITE_DIRTY, queued.syncStatus)
+        assertFalse(fakeApi.remoteNotes.single().favorite)
+        assertTrue(repository.syncWithServer().isSuccess)
+        val remote = fakeApi.remoteNotes.single()
+        assertTrue(remote.favorite)
+        assertEquals(latest, remote.content)
+        assertEquals(25L, remote.modified)
+        assertEquals("Work", remote.category)
+        assertEquals(SyncStatus.SYNCED, fakeDao.notes[1L]?.syncStatus)
+        // Unstar without switching back into full document editing.
+        assertTrue(repository.setNoteFavorite(1L, false))
+        assertTrue(repository.syncWithServer().isSuccess)
+        assertFalse(fakeApi.remoteNotes.single().favorite)
+        assertEquals(latest, fakeApi.remoteNotes.single().content)
+        assertEquals(25L, fakeApi.remoteNotes.single().modified)
+    }
+
+    @Test
+    fun `favorite composes with existing pending color and order and retries conflict`() = runTest(testDispatcher) {
+        fakeDao.notes[1L] = NoteEntity(id = 1L, serverId = 101L, content = "Body", modified = 10L, syncStatus = SyncStatus.SYNCED)
+        fakeDao.notes[2L] = NoteEntity(id = 2L, serverId = 102L, content = "Other", modified = 20L, syncStatus = SyncStatus.SYNCED)
+        fakeApi.remoteNotes.add(NoteDto(id = 101L, content = "Body", modified = 10L, etag = "a"))
+        fakeApi.remoteNotes.add(NoteDto(id = 102L, content = "Other", modified = 20L, etag = "b"))
+        assertTrue(repository.setCardAccent(1L, com.keepnc.data.settings.CardAccent.SAGE))
+        assertEquals(BoardOrderResult.SAVED, repository.setBoardPosition(1L, 0))
+        assertTrue(repository.setNoteFavorite(1L, true))
+        assertEquals(SyncStatus.COLOR_ORDER_FAVORITE_DIRTY, fakeDao.notes[1L]?.syncStatus)
+        val local = fakeDao.notes[1L]!!
+        fakeApi.rejectColorUpdate = true
+        assertTrue(repository.syncWithServer().isFailure)
+        assertEquals(local, fakeDao.notes[1L])
+        fakeApi.rejectColorUpdate = false
+        assertTrue(repository.syncWithServer().isSuccess)
+        val saved = fakeApi.remoteNotes.first { it.id == 101L }
+        assertTrue(saved.favorite)
+        assertEquals(local.content, saved.content)
+        assertEquals(10L, saved.modified)
+        assertEquals(SyncStatus.SYNCED, fakeDao.notes[1L]?.syncStatus)
+    }
+
+    @Test
+    fun `remote favorite changes refresh even if etag and timestamp are unchanged`() = runTest(testDispatcher) {
+        fakeDao.notes[1L] = NoteEntity(id = 1L, serverId = 101L, content = "Body", modified = 10L, etag = "same", syncStatus = SyncStatus.SYNCED)
+        fakeApi.remoteNotes.add(NoteDto(id = 101L, content = "Body", modified = 10L, etag = "same", favorite = true))
+        assertTrue(repository.syncWithServer().isSuccess)
+        assertTrue(fakeDao.notes[1L]!!.favorite)
+    }
+
+    @Test
+    fun `favorite on a new local note remains a full pending create`() = runTest(testDispatcher) {
+        fakeDao.notes[1L] = NoteEntity(id = 1L, content = "New note", modified = 10L, syncStatus = SyncStatus.DIRTY)
+        assertTrue(repository.setNoteFavorite(1L, true))
+        assertEquals(SyncStatus.DIRTY, fakeDao.notes[1L]?.syncStatus)
+        assertTrue(repository.syncWithServer().isSuccess)
+        assertTrue(fakeApi.remoteNotes.single().favorite)
+        assertEquals("New note", fakeApi.remoteNotes.single().content)
+    }
+
     private class FakeNoteDao : NoteDao {
         val notes = mutableMapOf<Long, NoteEntity>()
 
@@ -429,18 +499,19 @@ class NotesRepositoryTest {
         override suspend fun getNote(id: Long): NoteDto = remoteNotes.first { it.id == id }
         override suspend fun createNote(note: NoteCreateRequest): NoteDto {
             createNoteGate?.await()
-            val created = NoteDto(id = 999L, title = note.title, content = note.content, etag = "etag-new", modified = 100L)
+            val created = NoteDto(id = 999L, title = note.title, content = note.content, category = note.category, favorite = note.favorite, etag = "etag-new", modified = 100L)
             remoteNotes.add(created)
             return created
         }
         override suspend fun updateNote(id: Long, note: NoteUpdateRequest): NoteDto {
             updateNoteGate?.await()
-            return NoteDto(id = id, title = note.title, content = note.content, etag = "etag-2", modified = 20L)
+            return NoteDto(id = id, title = note.title, content = note.content, category = note.category, favorite = note.favorite, etag = "etag-2", modified = 20L)
         }
         override suspend fun updateNoteContent(id: Long, etag: String, note: com.keepnc.data.remote.dto.NoteContentUpdateRequest): NoteDto {
             val current = remoteNotes.first { it.id == id }
             check(!rejectColorUpdate && current.etag == etag)
-            val updated = current.copy(content = note.content, etag = "etag-color", modified = note.modified ?: current.modified + 1)
+            val updated = current.copy(content = note.content, favorite = note.favorite ?: current.favorite,
+                etag = "etag-color", modified = note.modified ?: current.modified + 1)
             remoteNotes[remoteNotes.indexOf(current)] = updated
             return updated
         }

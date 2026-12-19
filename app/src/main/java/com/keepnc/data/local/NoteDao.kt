@@ -52,7 +52,7 @@ interface NoteDao {
     suspend fun getNoteById(id: Long): NoteEntity?
 
     /** Notes that were edited locally and haven't been pushed yet. */
-    @Query("SELECT * FROM notes WHERE syncStatus IN ('DIRTY', 'COLOR_DIRTY', 'ORDER_DIRTY', 'COLOR_ORDER_DIRTY')")
+    @Query("SELECT * FROM notes WHERE syncStatus NOT IN ('SYNCED', 'PENDING_DELETE')")
     suspend fun getDirtyNotes(): List<NoteEntity>
 
     /** Notes marked for deletion that exist on the server. */

@@ -163,6 +163,19 @@ class NotesRepository @Inject constructor(
         }
     }
 
+    /** Change the native Nextcloud favorite field, without editing the text or its timestamp. */
+    suspend fun setNoteFavorite(id: Long, favorite: Boolean): Boolean = withContext(ioDispatcher) {
+        syncMutex.withLock {
+            val local = noteDao.getNoteById(id) ?: return@withLock false
+            if (local.syncStatus == SyncStatus.PENDING_DELETE) return@withLock false
+            if (local.favorite == favorite) return@withLock true
+            val status = if (local.serverId == null) SyncStatus.DIRTY
+                else local.syncStatus.withMetadataChange(favorite = true)
+            noteDao.update(local.copy(favorite = favorite, syncStatus = status))
+            true
+        }
+    }
+
     /** Moves only the selected card; other reservations are rebased without changing their positions. */
     suspend fun moveBoardNote(from: Long, to: Long, after: Boolean): BoardOrderResult =
         applyBoardPlan { BoardOrdering.planDrop(it, from, to, after) }
@@ -239,11 +252,13 @@ class NotesRepository @Inject constructor(
             updated = NoteColorMetadata.withOrder(updated, pending.order)
                 ?: error("Cannot safely append the order marker")
         }
-        val result = if (updated == remoteContent) remote else {
-            // Notes API supports writable modified timestamps. Reordering or coloring
+        val favorite = local.favorite.takeIf { local.syncStatus.pendingFavorite }
+        val result = if (updated == remoteContent && (favorite == null || favorite == remote.favorite)) remote else {
+            // Always send the full Markdown, including comments. A metadata/favorite change
             // should not turn an otherwise untouched automatic card into a recent note.
-            notesApi.updateNoteContent(serverId, etag, NoteContentUpdateRequest(updated, remote.modified))
+            notesApi.updateNoteContent(serverId, etag, NoteContentUpdateRequest(updated, remote.modified, favorite))
         }
+        check(favorite == null || result.favorite == favorite) { "Server did not preserve the favorite status" }
         val savedContent = result.content ?: error("Server omitted note content")
         check(NoteColorMetadata.split(savedContent) == NoteColorMetadata.split(updated)) {
             "Server did not preserve the Markdown document"
@@ -552,10 +567,10 @@ class NotesRepository @Inject constructor(
                 )
                 resyncRequested.set(true)
             }
-            metadataDiffers(pushedSnapshot.content, dto.content.orEmpty()) -> {
+            metadataDiffers(pushedSnapshot.content, dto.content.orEmpty()) || pushedSnapshot.favorite != dto.favorite -> {
                 // Keep the full local document queued if the server fails to preserve its markers.
                 noteDao.update(latest.copy(serverId = dto.id, etag = dto.etag, syncStatus = SyncStatus.DIRTY))
-                Log.w(tag, "Markdown metadata was not preserved by the server")
+                Log.w(tag, "Markdown metadata or favorite was not preserved by the server")
             }
             else -> {
                 noteDao.update(
@@ -590,11 +605,12 @@ class NotesRepository @Inject constructor(
      * 2. Otherwise → fall back to `modified` timestamp
      */
     private fun serverIsNewer(dto: NoteDto, local: NoteEntity): Boolean =
-        if (dto.etag != null && local.etag != null) {
-            dto.etag != local.etag
-        } else {
-            dto.modified > local.modified
-        }
+        dto.favorite != local.favorite ||
+            if (dto.etag != null && local.etag != null) {
+                dto.etag != local.etag
+            } else {
+                dto.modified > local.modified
+            }
 }
 
 // ---------------------------------------------------------------------------

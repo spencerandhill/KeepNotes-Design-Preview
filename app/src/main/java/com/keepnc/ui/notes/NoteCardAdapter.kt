@@ -42,6 +42,7 @@ import com.keepnc.ui.MarkwonFactory
 class NoteCardAdapter(
     private val onNoteClick: (NoteEntity) -> Unit,
     private val onNoteLongClick: (NoteEntity) -> Boolean,
+    private val onFavoriteClick: (NoteEntity) -> Unit,
     var cardFontSize: FontSizePreset = FontSizePreset.DEFAULT,
     var cardStyle: CardStyle = CardStyle.DEFAULT,
     private val canStartDrag: () -> Boolean = { true }
@@ -56,14 +57,6 @@ class NoteCardAdapter(
     init { setHasStableIds(true) }
 
     private var selectedIds: Set<Long> = emptySet()
-    var sortMode = false
-        set(value) {
-            if (field == value) return
-            field = value
-            notifyDataSetChanged()
-        }
-
-
     fun updateSelection(newSelectedIds: Set<Long>) {
         val oldIds = selectedIds
         if (oldIds == newSelectedIds) return
@@ -138,6 +131,9 @@ class NoteCardAdapter(
                 // Markwon sets LinkMovementMethod which swallows all touch events —
                 // remove it so clicks bubble up to the MaterialCardView instead.
                 binding.tvContent.movementMethod = null
+                binding.tvContent.isClickable = false
+                binding.tvContent.isLongClickable = false
+                binding.tvContent.isFocusable = false
             }
 
             // Category chip
@@ -149,10 +145,16 @@ class NoteCardAdapter(
             }
 
             // Favourite / pin icon
-            binding.ivFavorite.visibility = if (note.favorite || classic) View.VISIBLE else View.GONE
+            binding.ivFavorite.visibility = View.VISIBLE
             binding.ivFavorite.setImageResource(
                 if (note.favorite) R.drawable.ic_star_filled else R.drawable.ic_star_outline
             )
+
+            binding.ivFavorite.contentDescription = card.context.getString(
+                if (note.favorite) R.string.favorite_remove else R.string.favorite_add
+            )
+            binding.ivFavorite.isSelected = note.favorite
+            binding.ivFavorite.setOnClickListener { onFavoriteClick(note) }
 
             // Sync indicator dot — visible when the note has local unsaved changes
             binding.ivSyncIndicator.visibility =
@@ -184,20 +186,21 @@ class NoteCardAdapter(
             binding.tvTitle.setTextColor(foreground)
             binding.tvContent.setTextColor(secondary)
             binding.tvContent.setLinkTextColor(if (customAccent) foreground else MaterialColors.getColor(card, com.google.android.material.R.attr.colorPrimary))
-            binding.ivFavorite.setColorFilter(foreground)
+            binding.ivFavorite.setColorFilter(if (note.favorite) foreground else secondary)
             card.isSelected = selected
 
-            binding.ivDragHandle.visibility = if (sortMode) View.VISIBLE else View.GONE
-            binding.ivDragHandle.setColorFilter(foreground)
-            binding.ivDragHandle.contentDescription = card.context.getString(R.string.board_move_card)
-            binding.ivDragHandle.setOnClickListener { onNoteClick(note) }
             binding.root.setOnClickListener { onNoteClick(note) }
-            fun startDrag(): Boolean = canStartDrag() && card.startDragAndDrop(
-                ClipData.newPlainText("Note position", ""),
-                BoardDragShadow(card), BoardDragCard(note.id, note.favorite), 0
-            )
-            binding.root.setOnLongClickListener { if (sortMode) startDrag() else onNoteLongClick(note) }
-            binding.ivDragHandle.setOnLongClickListener { sortMode && startDrag() }
+            fun onLongPress(): Boolean {
+                if (!canStartDrag()) return onNoteLongClick(note)
+                // Begin the native drag in the original long-press gesture; no persistent sort mode.
+                card.startDragAndDrop(
+                    ClipData.newPlainText("Note position", ""),
+                    BoardDragShadow(card), BoardDragCard(note.id, note.favorite), 0
+                )
+                return true
+            }
+            binding.root.setOnLongClickListener { onLongPress() }
+            binding.ivFavorite.setOnLongClickListener { onLongPress() }
             normalStroke = card.strokeColor
             normalWidth = card.strokeWidth
             bindDragAppearance(note)

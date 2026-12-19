@@ -16,6 +16,7 @@ internal class BoardDragController(
     private val recycler: RecyclerView,
     private val adapter: NoteCardAdapter,
     private val canDrag: () -> Boolean,
+    private val onDragStateChanged: (Boolean) -> Unit,
     private val onCommit: (BoardDragSession, BoardDragSession.Preview) -> Unit,
     private val onBlocked: (BoardDragSession.Blocked) -> Unit
 ) : View.OnDragListener {
@@ -60,6 +61,7 @@ internal class BoardDragController(
                 lastHitY = Float.NaN
                 recycler.stopScroll()
                 adapter.showDragPreview(notes, card.id, false)
+                onDragStateChanged(true)
                 return true
             }
             DragEvent.ACTION_DRAG_ENTERED -> {
@@ -102,9 +104,11 @@ internal class BoardDragController(
                 if (stillValid && last.valid) {
                     adapter.acceptDragPreview()
                     onCommit(active, last)
+                    onDragStateChanged(false)
                     return true
                 }
                 adapter.finishDragPreview()
+                onDragStateChanged(false)
                 if (stillValid && last.blocked != null && last.blocked != BoardDragSession.Blocked.UNCHANGED)
                     onBlocked(last.blocked)
                 return false
@@ -167,6 +171,7 @@ internal class BoardDragController(
         if (session == null) return false
         stopTracking()
         adapter.finishDragPreview()
+        onDragStateChanged(false)
         return true
     }
 

@@ -65,7 +65,8 @@ class NotesFragment : Fragment() {
     private lateinit var adapter: NoteCardAdapter
     private lateinit var dragController: BoardDragController
 
-    private var sortMode = false
+    private var dragging = false
+    private var selectionArmed = false
     private var orderSaving = false
     private var updatingSearch = false
     private var wasInSelectionMode = false
@@ -100,7 +101,8 @@ class NotesFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
 
-        sortMode = false
+        dragging = false
+        selectionArmed = false
         orderSaving = false
         setupRecyclerView()
         setupFab()
@@ -119,24 +121,32 @@ class NotesFragment : Fragment() {
     private fun setupRecyclerView() {
         adapter = NoteCardAdapter(
             onNoteClick = { note ->
-                if (sortMode) {
-                    showPositionDialog(note)
-                } else if (viewModel.selectedNoteIds.value.isNotEmpty()) {
-                    viewModel.toggleSelection(note.id)
-                } else {
-                    findNavController().navigate(
-                        R.id.action_notesFragment_to_editorFragment,
-                        bundleOf("note_id" to note.id)
-                    )
+                if (!dragging && !orderSaving) {
+                    if (isSelectionMode()) {
+                        selectionArmed = false
+                        viewModel.toggleSelection(note.id)
+                    } else {
+                        findNavController().navigate(
+                            R.id.action_notesFragment_to_editorFragment,
+                            bundleOf("note_id" to note.id)
+                        )
+                    }
                 }
             },
             onNoteLongClick = { note ->
-                if (!sortMode) viewModel.toggleSelection(note.id)
+                // Filtered subsets cannot represent absolute board slots. Keep selection available.
+                if (!dragging && !orderSaving) {
+                    selectionArmed = false
+                    viewModel.toggleSelection(note.id)
+                }
                 true
+            },
+            onFavoriteClick = { note ->
+                if (!dragging && !orderSaving) viewModel.setNoteFavorite(note.id, !note.favorite)
             },
             cardFontSize = settingsStorage.getCardFontSize(),
             cardStyle = settingsStorage.getCardStyle(),
-            canStartDrag = { sortMode && !orderSaving && canSortBoard() }
+            canStartDrag = ::canStartBoardDrag
         )
 
         binding.recyclerView.layoutManager = GridLayoutManager(requireContext(), 2).apply {
@@ -150,7 +160,11 @@ class NotesFragment : Fragment() {
         dragController = BoardDragController(
             recycler = binding.recyclerView,
             adapter = adapter,
-            canDrag = { sortMode && !orderSaving && canSortBoard() },
+            canDrag = ::canStartBoardDrag,
+            onDragStateChanged = { active ->
+                dragging = active
+                refreshBoardControls()
+            },
             onCommit = { session, preview ->
                 val slot = checkNotNull(preview.requestedSlot)
                 saveBoardOrder(session, preview) {
@@ -215,6 +229,7 @@ class NotesFragment : Fragment() {
                         is NotesUiState.Empty -> {
                             dragController.onNotesChanged(emptyList())
                             adapter.submitNotes(emptyList())
+                            viewModel.retainSelection(emptySet())
                             binding.progressBar.visibility = View.GONE
                             binding.recyclerView.visibility = View.GONE
                             binding.tvEmpty.visibility = View.VISIBLE
@@ -226,6 +241,7 @@ class NotesFragment : Fragment() {
                             binding.recyclerView.visibility = View.VISIBLE
                             dragController.onNotesChanged(state.notes)
                             adapter.submitNotes(state.notes)
+                            viewModel.retainSelection(state.notes.mapTo(hashSetOf()) { it.id })
                         }
                         is NotesUiState.Error -> {
                             dragController.cancel()
@@ -314,7 +330,7 @@ class NotesFragment : Fragment() {
                         updatingSearch = true
                         try { search.setQuery(query, false) } finally { updatingSearch = false }
                     }
-                    if (sortMode && !canSortBoard()) setSortMode(false)
+                    if (dragging && !canSortBoard()) dragController.cancel()
                     requireActivity().invalidateOptionsMenu()
                     refreshBoardBackCallback()
                 }
@@ -323,7 +339,7 @@ class NotesFragment : Fragment() {
     }
 
     private fun refreshBoardBackCallback() {
-        boardBackCallback.isEnabled = sortMode || viewModel.selectedNoteIds.value.isNotEmpty() ||
+        boardBackCallback.isEnabled = dragging || isSelectionMode() ||
             viewModel.currentFilter.value is NotesFilter.Search ||
             binding.boardSearch.query.isNotEmpty()
     }
@@ -348,25 +364,44 @@ class NotesFragment : Fragment() {
         viewModel.currentFilter.value == NotesFilter.All ||
             viewModel.currentFilter.value == NotesFilter.Favorites
 
-    private fun setSortMode(enabled: Boolean) {
-        if (!enabled) dragController.cancel()
-        sortMode = enabled && canSortBoard()
-        adapter.sortMode = sortMode && !orderSaving
-        binding.swipeRefresh.isEnabled = !sortMode && viewModel.selectedNoteIds.value.isEmpty()
-        if (sortMode) {
+    private fun isSelectionMode(): Boolean =
+        selectionArmed || viewModel.selectedNoteIds.value.isNotEmpty()
+
+    private fun canStartBoardDrag(): Boolean =
+        canSortBoard() && !dragging && !orderSaving && !isSelectionMode()
+
+    private fun refreshBoardControls() {
+        if (_binding == null) return
+        val busy = dragging || orderSaving || isSelectionMode()
+        binding.swipeRefresh.isEnabled = !busy
+        if (busy) {
             binding.fab.hide()
             binding.fabNewList.hide()
-            Snackbar.make(binding.root, R.string.board_sort_hint, Snackbar.LENGTH_LONG).show()
-        } else if (viewModel.selectedNoteIds.value.isEmpty()) {
+        } else {
             binding.fab.show()
             binding.fabNewList.show()
         }
+        val drawer = (activity as? AppCompatActivity)?.findViewById<DrawerLayout>(R.id.drawer_layout)
+        drawer?.setDrawerLockMode(if (dragging || isSelectionMode()) DrawerLayout.LOCK_MODE_LOCKED_CLOSED
+            else DrawerLayout.LOCK_MODE_UNLOCKED)
         requireActivity().invalidateOptionsMenu()
         refreshBoardBackCallback()
     }
 
+    private fun enterSelectionMode() {
+        if (dragging || orderSaving || isSelectionMode()) return
+        selectionArmed = true
+        updateSelectionUi(viewModel.selectedNoteIds.value)
+    }
+
+    private fun exitSelectionMode() {
+        selectionArmed = false
+        viewModel.clearSelection()
+        updateSelectionUi(emptySet())
+    }
+
     private fun showPositionDialog(note: NoteEntity) {
-        if (orderSaving) return
+        if (orderSaving || dragging || !canSortBoard()) return
         val group = adapter.groupFor(note)
         val current = group.indexOfFirst { it.id == note.id }
         if (current < 0) return
@@ -412,13 +447,12 @@ class NotesFragment : Fragment() {
         preview: BoardDragSession.Preview? = null,
         change: suspend () -> BoardOrderResult
     ) {
-        if (orderSaving || !sortMode) {
+        if (orderSaving || !canSortBoard() || (session == null && dragging)) {
             if (session != null) adapter.finishDragPreview()
             return
         }
         orderSaving = true
-        // Don't rebind the whole grid during a dropped preview; keep it visible until Room commits.
-        if (session == null) adapter.sortMode = false
+        refreshBoardControls()
         viewLifecycleOwner.lifecycleScope.launch {
             var saved = false
             try {
@@ -442,7 +476,8 @@ class NotesFragment : Fragment() {
                         original = session.original,
                         savedNotes = preview?.proposedNotes?.takeIf { saved }
                     )
-                    adapter.sortMode = sortMode
+                    if (session == null && saved) exitSelectionMode()
+                    refreshBoardControls()
                 }
             }
         }
@@ -524,22 +559,27 @@ class NotesFragment : Fragment() {
             }
 
             override fun onPrepareMenu(menu: Menu) {
-                val isSelectionMode = viewModel.selectedNoteIds.value.isNotEmpty()
-                menu.findItem(R.id.action_board_order)?.apply {
-                    isVisible = !isSelectionMode && canSortBoard()
-                    title = getString(if (sortMode) R.string.board_sort_done else R.string.board_sort)
-                    isChecked = sortMode
-                }
-                menu.findItem(R.id.action_card_accent)?.isVisible = isSelectionMode
-                menu.findItem(R.id.action_sync)?.isVisible = !isSelectionMode
-                menu.findItem(R.id.action_delete_selected)?.isVisible = isSelectionMode
-                menu.findItem(R.id.action_clear_selection)?.isVisible = isSelectionMode
+                val selectedCount = viewModel.selectedNoteIds.value.size
+                val isSelectionMode = isSelectionMode()
+                val busy = dragging || orderSaving
+                menu.findItem(R.id.action_select_notes)?.isVisible = !isSelectionMode && !busy
+                menu.findItem(R.id.action_board_position)?.isVisible = selectedCount == 1 && canSortBoard() && !busy
+                menu.findItem(R.id.action_card_accent)?.isVisible = selectedCount > 0 && !busy
+                menu.findItem(R.id.action_sync)?.isVisible = !isSelectionMode && !busy
+                menu.findItem(R.id.action_delete_selected)?.isVisible = selectedCount > 0 && !busy
+                menu.findItem(R.id.action_clear_selection)?.isVisible = isSelectionMode && !busy
             }
 
             override fun onMenuItemSelected(menuItem: MenuItem): Boolean {
                 return when (menuItem.itemId) {
-                    R.id.action_board_order -> {
-                        setSortMode(!sortMode)
+                    R.id.action_select_notes -> {
+                        enterSelectionMode()
+                        true
+                    }
+                    R.id.action_board_position -> {
+                        viewModel.selectedNoteIds.value.singleOrNull()?.let { id ->
+                            adapter.noteForId(id)?.let(::showPositionDialog)
+                        }
                         true
                     }
                     R.id.action_card_accent -> {
@@ -555,7 +595,7 @@ class NotesFragment : Fragment() {
                         true
                     }
                     R.id.action_clear_selection -> {
-                        viewModel.clearSelection()
+                        exitSelectionMode()
                         true
                     }
                     else -> false
@@ -567,9 +607,9 @@ class NotesFragment : Fragment() {
     private fun setupBoardBackHandler() {
         boardBackCallback = object : OnBackPressedCallback(false) {
             override fun handleOnBackPressed() {
-                if (sortMode) {
-                    if (dragController.cancel()) return
-                    setSortMode(false)
+                if (dragController.cancel()) return
+                if (isSelectionMode()) {
+                    exitSelectionMode()
                     return
                 }
                 when (viewModel.handleBoardBack()) {
@@ -597,52 +637,40 @@ class NotesFragment : Fragment() {
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.selectedNoteIds.collect { selectedIds ->
-                    val isSelectionMode = selectedIds.isNotEmpty()
-                    adapter.updateSelection(selectedIds)
-                    refreshBoardBackCallback()
-
-                    binding.boardSearch.visibility = if (isSelectionMode) View.INVISIBLE else View.VISIBLE
-                    if (isSelectionMode) {
-                        val query = (viewModel.currentFilter.value as? NotesFilter.Search)?.query.orEmpty()
-                        if (binding.boardSearch.query.toString() != query) {
-                            updatingSearch = true
-                            try { binding.boardSearch.setQuery(query, false) } finally { updatingSearch = false }
-                        }
-                        binding.boardSearch.clearFocus()
-                        binding.fab.hide()
-                        binding.fabNewList.hide()
-                        binding.swipeRefresh.isEnabled = false
-                    } else if (!sortMode) {
-                        binding.fab.show()
-                        binding.fabNewList.show()
-                        binding.swipeRefresh.isEnabled = true
-                    }
-
-                    val activity = requireActivity() as? AppCompatActivity
-                    val drawerLayout = activity?.findViewById<DrawerLayout>(R.id.drawer_layout)
-                    drawerLayout?.setDrawerLockMode(
-                        if (isSelectionMode) DrawerLayout.LOCK_MODE_LOCKED_CLOSED
-                        else DrawerLayout.LOCK_MODE_UNLOCKED
-                    )
-
-                    if (isSelectionMode) {
-                        wasInSelectionMode = true
-                        activity?.supportActionBar?.title =
-                            getString(R.string.notes_selected_count, selectedIds.size)
-                    } else if (wasInSelectionMode) {
-                        wasInSelectionMode = false
-                        activity?.supportActionBar?.title = when (val filter = viewModel.currentFilter.value) {
-                            is NotesFilter.All -> getString(R.string.notes_all)
-                            is NotesFilter.Favorites -> getString(R.string.notes_favorites)
-                            is NotesFilter.ByCategory -> filter.category
-                            is NotesFilter.Search -> getString(R.string.notes_search_hint)
-                        }
-                    }
-
-                    requireActivity().invalidateOptionsMenu()
+                    if (selectedIds.isNotEmpty()) selectionArmed = false
+                    updateSelectionUi(selectedIds)
                 }
             }
         }
+    }
+
+    private fun updateSelectionUi(selectedIds: Set<Long>) {
+        val selecting = isSelectionMode()
+        adapter.updateSelection(selectedIds)
+        binding.boardSearch.visibility = if (selecting) View.INVISIBLE else View.VISIBLE
+        if (selecting) {
+            val query = (viewModel.currentFilter.value as? NotesFilter.Search)?.query.orEmpty()
+            if (binding.boardSearch.query.toString() != query) {
+                updatingSearch = true
+                try { binding.boardSearch.setQuery(query, false) } finally { updatingSearch = false }
+            }
+            binding.boardSearch.clearFocus()
+        }
+        val bar = (activity as? AppCompatActivity)?.supportActionBar
+        if (selecting) {
+            wasInSelectionMode = true
+            bar?.title = if (selectedIds.isEmpty()) getString(R.string.action_select_notes)
+                else getString(R.string.notes_selected_count, selectedIds.size)
+        } else if (wasInSelectionMode) {
+            wasInSelectionMode = false
+            bar?.title = when (val filter = viewModel.currentFilter.value) {
+                is NotesFilter.All -> getString(R.string.notes_all)
+                is NotesFilter.Favorites -> getString(R.string.notes_favorites)
+                is NotesFilter.ByCategory -> filter.category
+                is NotesFilter.Search -> getString(R.string.notes_search_hint)
+            }
+        }
+        refreshBoardControls()
     }
 
     private fun confirmDeleteSelected() {

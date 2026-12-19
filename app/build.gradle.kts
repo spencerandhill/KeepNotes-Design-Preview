@@ -62,7 +62,7 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix = ".preview"
-            versionNameSuffix = "-design-preview.7"
+            versionNameSuffix = "-design-preview.8"
         }
         release {
             isMinifyEnabled = true

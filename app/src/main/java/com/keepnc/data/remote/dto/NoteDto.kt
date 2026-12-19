@@ -54,7 +54,8 @@ data class NoteUpdateRequest(
 @Keep
 data class NoteContentUpdateRequest(
     @SerializedName("content") val content: String,
-    @SerializedName("modified") val modified: Long? = null
+    @SerializedName("modified") val modified: Long? = null,
+    @SerializedName("favorite") val favorite: Boolean? = null
 )
 
 /**

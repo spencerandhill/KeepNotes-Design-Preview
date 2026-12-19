@@ -188,4 +188,7 @@
     <string name="board_position_unchanged">Position unchanged. Choose a free position.</string>
     <string name="board_position_needs_sync">Sync new notes first. Sorting supports up to 3000 notes per section.</string>
     <string name="board_position_invalid">Could not save position safely. Check the note content.</string>
+    <string name="action_select_notes">Select notes</string>
+    <string name="favorite_add">Add to favorites</string>
+    <string name="favorite_remove">Remove from favorites</string>
 </resources>
