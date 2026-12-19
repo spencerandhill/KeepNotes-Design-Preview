@@ -1,4 +1,4 @@
-# KeepNotes Design Preview 0.6
+# KeepNotes Design Preview 0.7
 
 Experimenteller Designentwurf auf Basis von KeepNotes for Nextcloud 1.2.1, Upstream-Commit
 `017df7ef0bfba410da1f50db2b006197470a6e2f` (17.12.2026).
@@ -27,6 +27,8 @@ Dieses Projekt ist nicht mit dem offiziellen Entwickler verbunden. Der Status vo
 - Durch die neue permanente Suchleiste suchst du ohne zuvor ein Menüsymbol anzutippen. Die bestehende serverunabhängige Suche bleibt erhalten. Die Zurück-Geste leert eine aktive Suche und zeigt die vorherige Übersicht. Eine Mehrfachauswahl wird zuerst aufgehoben. Bei sichtbarer Android-Tastatur kann das System die erste Geste zum Schließen der Tastatur verwenden.
 - Favoriten stehen in einem eigenen Abschnitt oberhalb der sonstigen Notizen (auch in Suchergebnissen und Kategorien). Bei zwei Abschnitten trennt eine durchgehende Linie mit zusätzlichem vertikalem Abstand die Gruppen; leere Abschnitte werden nicht angezeigt.
 - Die Checklisten haben in modernen Stilen weniger vertikalen Textabstand, bei weiterhin mindestens 48 dp Zeilenhöhe.
+
+- Bestehende Textnotizen öffnen weiterhin als Markdown-Vorschau. Ein Tipp auf Text oder die freie Inhaltsfläche öffnet den Editor mit Tastatur; die Cursorposition wird bestmöglich aus der Darstellung abgeleitet. Links und Checkbox-Symbole bleiben direkt bedienbar, Scrollen und lange Gesten starten den Editor nicht. Reine Checklisten bleiben inline bearbeitbar. Der separate Modus-Button entfällt; im Drei-Punkte-Menü ist „Vorschau“ weiterhin während der Textbearbeitung erreichbar.
 
 ## Manuelle Sortierung
 

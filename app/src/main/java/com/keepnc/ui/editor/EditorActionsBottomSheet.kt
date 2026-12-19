@@ -22,6 +22,7 @@ class EditorActionsBottomSheet : BottomSheetDialogFragment() {
     private var _binding: DialogEditorActionsBinding? = null
     private val binding get() = _binding!!
 
+    var onPreviewClickListener: (() -> Unit)? = null
     var onToggleCheckboxesListener: (() -> Unit)? = null
     var onEditAsMarkdownClickListener: (() -> Unit)? = null
     var onUncheckAllClickListener: (() -> Unit)? = null
@@ -54,6 +55,12 @@ class EditorActionsBottomSheet : BottomSheetDialogFragment() {
                 else -> R.string.editor_action_show_checkboxes
             }
         )
+
+        binding.actionPreview.visibility = if (arguments?.getBoolean(ARG_SHOW_PREVIEW) == true) View.VISIBLE else View.GONE
+        binding.actionPreview.setOnClickListener {
+            dismiss()
+            onPreviewClickListener?.invoke()
+        }
 
         binding.actionEditMarkdown.visibility = if (isChecklistMode) View.VISIBLE else View.GONE
         binding.actionUncheckAll.visibility =
@@ -109,20 +116,23 @@ class EditorActionsBottomSheet : BottomSheetDialogFragment() {
         private const val ARG_IS_CHECKLIST_MODE = "is_checklist_mode"
         private const val ARG_IS_FULL_CHECKLIST = "is_full_checklist"
         private const val ARG_HAS_CHECKED_ITEMS = "has_checked_items"
+        private const val ARG_SHOW_PREVIEW = "show_preview"
         private const val ARG_SHOW_SHARE_IN_NEXTCLOUD = "show_share_in_nextcloud"
 
         fun newInstance(
             isChecklistMode: Boolean,
             isFullChecklist: Boolean,
             hasCheckedItems: Boolean,
-            showShareInNextcloud: Boolean = false
+            showShareInNextcloud: Boolean = false,
+            showPreview: Boolean = false
         ): EditorActionsBottomSheet {
             return EditorActionsBottomSheet().apply {
                 arguments = bundleOf(
                     ARG_IS_CHECKLIST_MODE to isChecklistMode,
                     ARG_IS_FULL_CHECKLIST to isFullChecklist,
                     ARG_HAS_CHECKED_ITEMS to hasCheckedItems,
-                    ARG_SHOW_SHARE_IN_NEXTCLOUD to showShareInNextcloud
+                    ARG_SHOW_SHARE_IN_NEXTCLOUD to showShareInNextcloud,
+                    ARG_SHOW_PREVIEW to showPreview
                 )
             }
         }
