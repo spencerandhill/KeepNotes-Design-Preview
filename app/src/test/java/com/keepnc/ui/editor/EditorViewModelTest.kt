@@ -810,11 +810,11 @@ class EditorViewModelTest {
         override fun getCategories(): Flow<List<String>> = flowOf(notes.values.map { it.category }.distinct())
         override suspend fun getSyncSnapshot(): List<NoteEntity> = notes.values.filter { it.serverId != null }.sortedBy { it.id }
         override suspend fun updateSyncedFromServer(id: Long, serverId: Long, title: String, content: String,
-            category: String, favorite: Boolean, etag: String?, modified: Long) {
+            category: String, favorite: Boolean, etag: String?, modified: Long, created: Long?) {
             val current = notes[id] ?: return
             if (current.serverId == serverId && current.syncStatus == SyncStatus.SYNCED) {
                 notes[id] = current.copy(title = title, content = content, category = category,
-                    favorite = favorite, etag = etag, modified = modified)
+                    favorite = favorite, etag = etag, modified = modified, created = created)
             }
         }
         override suspend fun deleteSyncedByIds(ids: List<Long>) {}
@@ -830,7 +830,6 @@ class EditorViewModelTest {
             notes[newId] = created
             return newId
         }
-        override suspend fun updateAll(notes: List<NoteEntity>) { notes.forEach { update(it) } }
         override suspend fun update(note: NoteEntity) {
             notes[note.id] = note
             onUpdate?.invoke()

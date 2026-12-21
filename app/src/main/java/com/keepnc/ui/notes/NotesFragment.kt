@@ -1,7 +1,6 @@
 package com.keepnc.ui.notes
 
 import android.os.Bundle
-import android.widget.LinearLayout
 import com.keepnc.data.settings.CardAccent
 import com.keepnc.data.settings.NoteColorMetadata
 import android.view.LayoutInflater
@@ -25,10 +24,6 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.fragment.findNavController
 import androidx.recyclerview.widget.GridLayoutManager
-import android.widget.EditText
-import android.text.InputType
-import com.keepnc.data.local.NoteEntity
-import com.keepnc.data.repository.BoardOrderResult
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import com.keepnc.R
@@ -59,11 +54,8 @@ class NotesFragment : Fragment() {
     lateinit var settingsStorage: SettingsStorage
 
     private lateinit var adapter: NoteCardAdapter
-    private lateinit var dragController: BoardDragController
 
-    private var dragging = false
     private var selectionArmed = false
-    private var orderSaving = false
     private var updatingSearch = false
     private var wasInSelectionMode = false
     private lateinit var boardBackCallback: OnBackPressedCallback
@@ -97,9 +89,7 @@ class NotesFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
 
-        dragging = false
         selectionArmed = false
-        orderSaving = false
         setupRecyclerView()
         setupFab()
         setupSwipeRefresh()
@@ -118,38 +108,26 @@ class NotesFragment : Fragment() {
     private fun setupRecyclerView() {
         adapter = NoteCardAdapter(
             onNoteClick = { note ->
-                if (!dragging && !orderSaving) {
-                    if (isSelectionMode()) {
-                        selectionArmed = false
-                        viewModel.toggleSelection(note.id)
-                    } else if (note.id in viewModel.pendingFavorites.value) {
-                        Snackbar.make(binding.root, R.string.favorite_wait, Snackbar.LENGTH_SHORT).show()
-                    } else {
-                        findNavController().navigate(
-                            R.id.action_notesFragment_to_editorFragment,
-                            bundleOf("note_id" to note.id)
-                        )
-                    }
+                if (isSelectionMode()) {
+                    selectionArmed = false
+                    viewModel.toggleSelection(note.id)
+                } else if (note.id in viewModel.pendingFavorites.value) {
+                    Snackbar.make(binding.root, R.string.favorite_wait, Snackbar.LENGTH_SHORT).show()
+                } else {
+                    findNavController().navigate(
+                        R.id.action_notesFragment_to_editorFragment,
+                        bundleOf("note_id" to note.id)
+                    )
                 }
             },
             onNoteLongClick = { note ->
-                // Filtered subsets cannot represent absolute board slots. Keep selection available.
-                if (!dragging && !orderSaving) {
-                    if (canSortBoard() && !isSelectionMode() && viewModel.pendingFavorites.value.isNotEmpty()) {
-                        Snackbar.make(binding.root, R.string.favorite_wait, Snackbar.LENGTH_SHORT).show()
-                    } else {
-                        selectionArmed = false
-                        viewModel.toggleSelection(note.id)
-                    }
-                }
+                selectionArmed = false
+                viewModel.toggleSelection(note.id)
                 true
             },
-            onFavoriteClick = { note ->
-                if (!dragging && !orderSaving) viewModel.toggleNoteFavorite(note.id, note.favorite)
-            },
+            onFavoriteClick = { note -> viewModel.toggleNoteFavorite(note.id, note.favorite) },
             cardFontSize = settingsStorage.getCardFontSize(),
-            cardStyle = settingsStorage.getCardStyle(),
-            canStartDrag = ::canStartBoardDrag
+            cardStyle = settingsStorage.getCardStyle()
         )
 
         binding.recyclerView.layoutManager = GridLayoutManager(requireContext(), 2).apply {
@@ -160,28 +138,6 @@ class NotesFragment : Fragment() {
         binding.recyclerView.adapter = adapter
         (binding.recyclerView.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)
             ?.supportsChangeAnimations = false
-        dragController = BoardDragController(
-            recycler = binding.recyclerView,
-            adapter = adapter,
-            canDrag = ::canStartBoardDrag,
-            onDragStateChanged = { active ->
-                dragging = active
-                refreshBoardControls()
-            },
-            onCommit = { session, preview ->
-                saveBoardOrder(AcceptedDrag(session, preview)) {
-                    viewModel.commitBoardPreview(session.group, session.source.id, preview.requestedSlot, session.placementTime)
-                }
-            },
-            onBlocked = { blocked ->
-                val message = when (blocked) {
-                    BoardDragSession.Blocked.NEEDS_SYNC -> R.string.board_position_needs_sync
-                    BoardDragSession.Blocked.INVALID_CONTENT -> R.string.board_position_invalid
-                    BoardDragSession.Blocked.UNCHANGED -> R.string.board_position_unchanged
-                }
-                Snackbar.make(binding.root, message, Snackbar.LENGTH_LONG).show()
-            }
-        )
     }
 
     private fun setupFab() {
@@ -223,13 +179,11 @@ class NotesFragment : Fragment() {
                 viewModel.uiState.collect { state ->
                     when (state) {
                         is NotesUiState.Loading -> {
-                            dragController.cancel()
                             binding.progressBar.visibility = View.VISIBLE
                             binding.recyclerView.visibility = View.GONE
                             binding.tvEmpty.visibility = View.GONE
                         }
                         is NotesUiState.Empty -> {
-                            dragController.onNotesChanged(emptyList())
                             adapter.submitNotes(emptyList())
                             viewModel.retainSelection(emptySet())
                             binding.progressBar.visibility = View.GONE
@@ -241,12 +195,10 @@ class NotesFragment : Fragment() {
                             binding.progressBar.visibility = View.GONE
                             binding.tvEmpty.visibility = View.GONE
                             binding.recyclerView.visibility = View.VISIBLE
-                            dragController.onNotesChanged(state.notes)
                             adapter.submitNotes(state.notes)
                             viewModel.retainSelection(state.notes.mapTo(hashSetOf()) { it.id })
                         }
                         is NotesUiState.Error -> {
-                            dragController.cancel()
                             binding.progressBar.visibility = View.GONE
                             Snackbar.make(binding.root, state.message, Snackbar.LENGTH_LONG).show()
                         }
@@ -350,7 +302,6 @@ class NotesFragment : Fragment() {
                         updatingSearch = true
                         try { search.setQuery(query, false) } finally { updatingSearch = false }
                     }
-                    if (dragging && !canSortBoard()) dragController.cancel()
                     requireActivity().invalidateOptionsMenu()
                     refreshBoardBackCallback()
                 }
@@ -359,7 +310,7 @@ class NotesFragment : Fragment() {
     }
 
     private fun refreshBoardBackCallback() {
-        boardBackCallback.isEnabled = dragging || isSelectionMode() ||
+        boardBackCallback.isEnabled = isSelectionMode() ||
             viewModel.currentFilter.value is NotesFilter.Search ||
             binding.boardSearch.query.isNotEmpty()
     }
@@ -380,19 +331,12 @@ class NotesFragment : Fragment() {
         refreshBoardBackCallback()
     }
 
-    private fun canSortBoard(): Boolean =
-        viewModel.currentFilter.value == NotesFilter.All ||
-            viewModel.currentFilter.value == NotesFilter.Favorites
-
     private fun isSelectionMode(): Boolean =
         selectionArmed || viewModel.selectedNoteIds.value.isNotEmpty()
 
-    private fun canStartBoardDrag(): Boolean =
-        canSortBoard() && !dragging && !orderSaving && !isSelectionMode() && viewModel.pendingFavorites.value.isEmpty()
-
     private fun refreshBoardControls() {
         if (_binding == null) return
-        val busy = dragging || orderSaving || isSelectionMode()
+        val busy = isSelectionMode()
         binding.swipeRefresh.isEnabled = !busy
         if (busy) {
             binding.fab.hide()
@@ -402,14 +346,14 @@ class NotesFragment : Fragment() {
             binding.fabNewList.show()
         }
         val drawer = (activity as? AppCompatActivity)?.findViewById<DrawerLayout>(R.id.drawer_layout)
-        drawer?.setDrawerLockMode(if (dragging || isSelectionMode()) DrawerLayout.LOCK_MODE_LOCKED_CLOSED
+        drawer?.setDrawerLockMode(if (isSelectionMode()) DrawerLayout.LOCK_MODE_LOCKED_CLOSED
             else DrawerLayout.LOCK_MODE_UNLOCKED)
         requireActivity().invalidateOptionsMenu()
         refreshBoardBackCallback()
     }
 
     private fun enterSelectionMode() {
-        if (dragging || orderSaving || isSelectionMode()) return
+        if (isSelectionMode()) return
         selectionArmed = true
         updateSelectionUi(viewModel.selectedNoteIds.value)
     }
@@ -418,93 +362,6 @@ class NotesFragment : Fragment() {
         selectionArmed = false
         viewModel.clearSelection()
         updateSelectionUi(emptySet())
-    }
-
-    private fun showPositionDialog(note: NoteEntity) {
-        if (orderSaving || dragging || !canSortBoard() || viewModel.pendingFavorites.value.isNotEmpty()) return
-        val group = adapter.groupFor(note)
-        val current = group.indexOfFirst { it.id == note.id }
-        if (current < 0) return
-        val field = EditText(requireContext()).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            setSingleLine()
-            setText((current + 1).toString())
-            selectAll()
-            hint = getString(R.string.board_position_hint, group.size)
-        }
-        val pad = (24 * resources.displayMetrics.density + 0.5f).toInt()
-        val container = LinearLayout(requireContext()).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad / 2, pad, 0)
-            addView(field, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        }
-        val dialog = MaterialAlertDialogBuilder(requireContext())
-            .setTitle(R.string.board_position)
-            .setMessage(getString(R.string.board_position_hint, group.size))
-            .setView(container)
-            .setPositiveButton(R.string.action_save, null)
-            .setNeutralButton(R.string.board_reset_position) { _, _ ->
-                saveBoardOrder { viewModel.resetBoardPosition(note.id) }
-            }
-            .setNegativeButton(R.string.cancel, null)
-            .create()
-        dialog.setOnShowListener {
-            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
-                val slot = field.text.toString().toIntOrNull()?.minus(1)
-                if (slot == null || slot !in group.indices) {
-                    field.error = getString(R.string.board_position_hint, group.size)
-                } else {
-                    dialog.dismiss()
-                    saveBoardOrder { viewModel.setBoardPosition(note.id, slot) }
-                }
-            }
-        }
-        dialog.show()
-    }
-
-    private data class AcceptedDrag(
-        val session: BoardDragSession,
-        val preview: BoardDragSession.Preview.Ready
-    )
-
-    private fun saveBoardOrder(
-        drag: AcceptedDrag? = null,
-        change: suspend () -> BoardOrderResult
-    ) {
-        if (orderSaving || !canSortBoard() || (drag == null && (dragging || viewModel.pendingFavorites.value.isNotEmpty()))) {
-            if (drag != null) adapter.finishDragPreview()
-            return
-        }
-        orderSaving = true
-        refreshBoardControls()
-        viewLifecycleOwner.lifecycleScope.launch {
-            var saved = false
-            try {
-                val result = change()
-                saved = result == BoardOrderResult.SAVED
-                val message = when (result) {
-                    BoardOrderResult.SAVED -> null
-                    BoardOrderResult.UNCHANGED -> R.string.board_position_unchanged
-                    BoardOrderResult.NEEDS_SYNC -> R.string.board_position_needs_sync
-                    BoardOrderResult.INVALID_CONTENT -> R.string.board_position_invalid
-                }
-                if (message != null) Snackbar.make(binding.root, message, Snackbar.LENGTH_LONG).show()
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                if (_binding != null) Snackbar.make(binding.root, R.string.board_position_invalid, Snackbar.LENGTH_LONG).show()
-            } finally {
-                orderSaving = false
-                if (_binding != null) {
-                    if (drag != null) adapter.finishDragPreview(
-                        original = drag.session.original,
-                        savedNotes = drag.preview.proposedNotes.takeIf { saved }
-                    )
-                    if (drag == null && saved) exitSelectionMode()
-                    refreshBoardControls()
-                }
-            }
-        }
     }
 
     /** Each choice previews the real color in the current light/dark mode. */
@@ -544,25 +401,17 @@ class NotesFragment : Fragment() {
             override fun onPrepareMenu(menu: Menu) {
                 val selectedCount = viewModel.selectedNoteIds.value.size
                 val isSelectionMode = isSelectionMode()
-                val busy = dragging || orderSaving
-                menu.findItem(R.id.action_select_notes)?.isVisible = !isSelectionMode && !busy
-                menu.findItem(R.id.action_board_position)?.isVisible = selectedCount == 1 && canSortBoard() && !busy && viewModel.pendingFavorites.value.isEmpty()
-                menu.findItem(R.id.action_card_accent)?.isVisible = selectedCount > 0 && !busy
-                menu.findItem(R.id.action_sync)?.isVisible = !isSelectionMode && !busy
-                menu.findItem(R.id.action_delete_selected)?.isVisible = selectedCount > 0 && !busy
-                menu.findItem(R.id.action_clear_selection)?.isVisible = isSelectionMode && !busy
+                menu.findItem(R.id.action_select_notes)?.isVisible = !isSelectionMode
+                menu.findItem(R.id.action_card_accent)?.isVisible = selectedCount > 0
+                menu.findItem(R.id.action_sync)?.isVisible = !isSelectionMode
+                menu.findItem(R.id.action_delete_selected)?.isVisible = selectedCount > 0
+                menu.findItem(R.id.action_clear_selection)?.isVisible = isSelectionMode
             }
 
             override fun onMenuItemSelected(menuItem: MenuItem): Boolean {
                 return when (menuItem.itemId) {
                     R.id.action_select_notes -> {
                         enterSelectionMode()
-                        true
-                    }
-                    R.id.action_board_position -> {
-                        viewModel.selectedNoteIds.value.singleOrNull()?.let { id ->
-                            adapter.noteForId(id)?.let(::showPositionDialog)
-                        }
                         true
                     }
                     R.id.action_card_accent -> {
@@ -590,7 +439,6 @@ class NotesFragment : Fragment() {
     private fun setupBoardBackHandler() {
         boardBackCallback = object : OnBackPressedCallback(false) {
             override fun handleOnBackPressed() {
-                if (dragController.cancel()) return
                 if (isSelectionMode()) {
                     exitSelectionMode()
                     return
@@ -693,13 +541,7 @@ class NotesFragment : Fragment() {
         }
     }
 
-    override fun onStop() {
-        dragController.cancel()
-        super.onStop()
-    }
-
     override fun onDestroyView() {
-        dragController.dispose()
         binding.recyclerView.adapter = null
         super.onDestroyView()
         _binding = null // prevent memory leaks — binding holds a reference to the View

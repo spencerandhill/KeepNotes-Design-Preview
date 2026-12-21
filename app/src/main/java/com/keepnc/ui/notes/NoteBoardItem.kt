@@ -24,11 +24,3 @@ fun buildNoteBoardItems(notes: List<NoteEntity>): List<NoteBoardItem> = buildLis
         others.forEach { add(NoteBoardItem.Card(it)) }
     }
 }
-
-/** A displayed card's zero-based slot in its own section, excluding headers. */
-internal fun List<NoteBoardItem>.groupSlotAt(position: Int): Int? {
-    if (getOrNull(position) !is NoteBoardItem.Card) return null
-    val header = (position - 1 downTo 0).firstOrNull { this[it] is NoteBoardItem.Header }
-        ?: return null
-    return position - header - 1
-}

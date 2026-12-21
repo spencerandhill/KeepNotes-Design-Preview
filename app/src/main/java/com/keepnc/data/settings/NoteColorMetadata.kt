@@ -6,7 +6,8 @@ object NoteColorMetadata {
     private val header = Regex("\\A<!-- ncnotes:metadata v1\\r?\\n([\\s\\S]*?)\\r?\\n-->(?:\\r?\\n){2}")
     private val colorKey = Regex("[a-z0-9_-]{1,32}")
     private val fieldKey = Regex("[a-z][a-z0-9-]{0,63}")
-    private val fields = setOf("created-by", "created-at", "modified-at", "reordered-at", "color", "color-at", "order-other", "order-favorite")
+    private val fields = setOf("created-by", "created-at", "modified-at", "color", "color-at")
+    private val retiredFields = setOf("reordered-at", "order-other", "order-favorite")
 
     internal data class Parts(
         val body: String, val key: String?,
@@ -23,22 +24,17 @@ object NoteColorMetadata {
                     values.put(parts[0], parts[1]) != null) return Parts(content, null, unsupported = true)
             }
             fun time(key: String) = MetadataTime.decode(values[key])
-            if (listOf("created-at", "modified-at", "reordered-at", "color-at").any {
+            if (listOf("created-at", "modified-at", "color-at").any {
                     values[it] != null && values[it] != "unknown" && time(it) == null
                 }) return Parts(content, null, unsupported = true)
-            val other = SectionOrder.decode(values["order-other"] ?: "auto", false)
-                ?: return Parts(content, null, unsupported = true)
-            val favorite = SectionOrder.decode(values["order-favorite"] ?: "auto", true)
-                ?: return Parts(content, null, unsupported = true)
             val color = values["color"]?.takeUnless { it == "default" }
             if (color != null && !colorKey.matches(color)) return Parts(content, null, unsupported = true)
             val meta = DocumentMetadata(
                 createdBy = values["created-by"] ?: "unknown",
                 createdAt = time("created-at"),
                 modifiedAt = time("modified-at"),
-                reorderedAt = time("reordered-at"),
-                color = color, colorAt = time("color-at"), other = other, favorite = favorite,
-                extra = values.filterKeys { it !in fields }
+                color = color, colorAt = time("color-at"),
+                extra = values.filterKeys { it !in fields && it !in retiredFields }
             )
             return Parts(content.substring(match.range.last + 1), color, meta)
         }
@@ -62,11 +58,8 @@ object NoteColorMetadata {
         field("created-by", metadata.createdBy)
         field("created-at", MetadataTime.encode(metadata.createdAt))
         field("modified-at", MetadataTime.encode(metadata.modifiedAt))
-        field("reordered-at", MetadataTime.encode(metadata.reorderedAt))
         field("color", metadata.color ?: "default")
         field("color-at", MetadataTime.encode(metadata.colorAt))
-        field("order-other", metadata.other.encode())
-        field("order-favorite", metadata.favorite.encode())
         metadata.extra.toSortedMap().forEach { (key, value) -> field(key, value) }
         append("-->\n\n").append(body)
     }
@@ -80,58 +73,55 @@ object NoteColorMetadata {
     }
 
     fun accent(content: String): CardAccent = CardAccent.fromKey(split(content).key)
-    fun placement(content: String): BoardPlacement? =
-        placement(content, false) ?: placement(content, true)
-
-    fun placement(content: String, favorite: Boolean): BoardPlacement? {
-        val parts = split(content)
-        return metadata(parts)?.order(favorite)?.placement
+    /** Creation is immutable. Date-only imports retain day precision without inventing an edit date. */
+    internal fun creation(content: String): Long? {
+        val meta = split(content).metadata ?: return null
+        return meta.createdAt ?: meta.extra["created-date"]?.let { date ->
+            runCatching { java.time.LocalDate.parse(date).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli() }.getOrNull()
+        }
     }
 
-    internal fun creation(content: String): Long? = metadata(split(content))?.createdAt
-
-    fun withPlacement(content: String, favorite: Boolean, placement: BoardPlacement?, now: Long = placement?.orderedAt ?: System.currentTimeMillis(), userMoved: Boolean = true, modified: Long? = null): String? {
+    /** Remove retired fields only from a valid leading V1 block; preserve every other byte. */
+    internal fun withoutRetiredOrder(content: String): String? {
+        val match = header.find(content) ?: return null
+        val lines = Regex("(?m)^(?:reordered-at|order-other|order-favorite)=[^\\r\\n]*(?:\\r?\\n)")
+        val cleaned = lines.replace(match.value, "")
+        if (cleaned == match.value) return null
         val parts = split(content)
-        val meta = metadata(parts, modified) ?: return null
-        if (meta.order(favorite).placement == placement) return content
-        val revision = maxOf(now, placement?.orderedAt ?: 0L, (meta.order(favorite).revision ?: 0L) + 1)
-        val record = SectionOrder(placement?.copy(orderedAt = revision), revision)
-        return write(parts.body, meta.withOrder(favorite, record).copy(reorderedAt =
-            if (userMoved) maxOf(revision, meta.reorderedAt ?: 0L) else meta.reorderedAt))
+        val meta = parts.metadata ?: return null
+        val result = cleaned + content.substring(match.range.last + 1)
+        return if (split(result).metadata != null) result else write(parts.body, meta)
     }
 
-    fun withAccent(content: String, accent: CardAccent, modified: Long? = null): String? =
-        withColorKey(content, accent.key.takeUnless { accent == CardAccent.DEFAULT }, modified = modified)
+    fun withAccent(content: String, accent: CardAccent, modified: Long? = null, created: Long? = null): String? =
+        withColorKey(content, accent.key.takeUnless { accent == CardAccent.DEFAULT }, modified = modified, created = created)
 
-    fun withColorKey(content: String, key: String?, now: Long = System.currentTimeMillis(), modified: Long? = null): String? {
+    fun withColorKey(content: String, key: String?, now: Long = System.currentTimeMillis(), modified: Long? = null, created: Long? = null): String? {
         val parts = split(content)
-        val meta = metadata(parts, modified) ?: return null
+        val meta = metadata(parts, modified, created) ?: return null
         if (meta.color == key) return content
         return write(parts.body, meta.copy(color = key, colorAt = maxOf(now, (meta.colorAt ?: 0L) + 1)))
     }
 
-    internal fun preserveForEdit(previous: String, edited: String, now: Long = System.currentTimeMillis(), modified: Long? = null): String {
+    internal fun preserveForEdit(previous: String, edited: String, now: Long = System.currentTimeMillis(), modified: Long? = null, created: Long? = null): String {
         val old = split(previous)
         val current = split(edited)
-        val meta = metadata(old, modified) ?: return edited
+        val meta = metadata(old, modified, created) ?: return edited
         return write(current.body, meta.copy(modifiedAt = maxOf(now, (meta.modifiedAt ?: 0L) + 1)))
     }
 
     internal fun mergeForSync(local: String, remote: String, remoteModified: Long?, metadataOnly: Boolean, preferLocalColor: Boolean = false, remoteCreated: Long? = null,
-        mergeColor: Boolean = true, mergeOrder: Boolean = true): String? {
+        mergeColor: Boolean = true): String? {
         val localParts = split(local)
         val remoteParts = split(remote)
         val localMeta = metadata(localParts) ?: return null
         val remoteMeta = metadata(remoteParts, remoteModified, remoteCreated) ?: return null
-        if (metadataOnly && !mergeColor && !mergeOrder && remoteParts.metadata == null) return remote
+        if (metadataOnly && !mergeColor) return withoutRetiredOrder(remote) ?: remote
         val merged = localMeta.merge(remoteMeta, preferLocalColor)
         return write(if (metadataOnly) remoteParts.body else localParts.body, merged.copy(
             modifiedAt = if (metadataOnly) remoteMeta.modifiedAt else localMeta.modifiedAt ?: merged.modifiedAt,
             color = if (mergeColor) merged.color else remoteMeta.color,
-            colorAt = if (mergeColor) merged.colorAt else remoteMeta.colorAt,
-            other = if (mergeOrder) merged.other else remoteMeta.other,
-            favorite = if (mergeOrder) merged.favorite else remoteMeta.favorite,
-            reorderedAt = if (mergeOrder) merged.reorderedAt else remoteMeta.reorderedAt
+            colorAt = if (mergeColor) merged.colorAt else remoteMeta.colorAt
         ))
     }
 }

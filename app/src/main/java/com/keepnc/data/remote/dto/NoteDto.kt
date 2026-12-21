@@ -39,7 +39,8 @@ data class NoteSummaryDto(
     @SerializedName("title") val title: String? = null,
     @SerializedName("category") val category: String? = null,
     @SerializedName("favorite") val favorite: Boolean? = null,
-    @SerializedName("readonly") val readonly: Boolean = false
+    @SerializedName("readonly") val readonly: Boolean = false,
+    @SerializedName("created") val created: Long? = null
 )
 
 /**

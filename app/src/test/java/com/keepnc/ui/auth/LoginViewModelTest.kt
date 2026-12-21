@@ -242,11 +242,11 @@ class LoginViewModelTest {
         override fun getCategories(): Flow<List<String>> = flowOf(notes.values.map { it.category }.distinct())
         override suspend fun getSyncSnapshot(): List<NoteEntity> = notes.values.filter { it.serverId != null }.sortedBy { it.id }
         override suspend fun updateSyncedFromServer(id: Long, serverId: Long, title: String, content: String,
-            category: String, favorite: Boolean, etag: String?, modified: Long) {
+            category: String, favorite: Boolean, etag: String?, modified: Long, created: Long?) {
             val current = notes[id] ?: return
             if (current.serverId == serverId && current.syncStatus == SyncStatus.SYNCED) {
                 notes[id] = current.copy(title = title, content = content, category = category,
-                    favorite = favorite, etag = etag, modified = modified)
+                    favorite = favorite, etag = etag, modified = modified, created = created)
             }
         }
         override suspend fun deleteSyncedByIds(ids: List<Long>) {}
@@ -256,7 +256,6 @@ class LoginViewModelTest {
         override suspend fun getDirtyNotes(): List<NoteEntity> = notes.values.filter { it.syncStatus == SyncStatus.DIRTY || it.syncStatus.metadataDirty }
         override suspend fun getPendingDeleteNotes(): List<NoteEntity> = notes.values.filter { it.syncStatus == SyncStatus.PENDING_DELETE }
         override suspend fun insert(note: NoteEntity): Long = 1L
-        override suspend fun updateAll(notes: List<NoteEntity>) { notes.forEach { update(it) } }
         override suspend fun update(note: NoteEntity) {}
         override suspend fun delete(note: NoteEntity) {}
         override suspend fun deleteById(id: Long) {}

@@ -14,12 +14,6 @@
         app:showAsAction="never" />
 
     <item
-        android:id="@+id/action_board_position"
-        android:title="@string/board_position"
-        android:visible="false"
-        app:showAsAction="never" />
-
-    <item
         android:id="@+id/action_card_accent"
         android:title="@string/action_card_accent"
         android:icon="@drawable/ic_palette"

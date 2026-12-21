@@ -13,21 +13,17 @@ class NoteMetadataEditsTest {
 
     @Test
     fun `combined changes preserve the document date and unrelated fields`() {
-        val placement = BoardPlacement(false, 1, 124000L)
         val colored = NoteMetadataEdits.withAccent(original, CardAccent.SAGE)!!
-        val placed = NoteMetadataEdits.withPlacement(colored, false, placement)!!
-        val starred = NoteMetadataEdits.withFavorite(placed, true)
+        val starred = NoteMetadataEdits.withFavorite(colored, true)
         val parts = NoteColorMetadata.split(starred.content)
         assertEquals("Title\n\nMarkdown", parts.body)
         assertEquals("sage", parts.key)
-        assertEquals(1, NoteColorMetadata.placement(starred.content, false)?.slot)
-        assertEquals(original.copy(content = starred.content, favorite = true, syncStatus = SyncStatus.COLOR_ORDER_FAVORITE_DIRTY), starred)
+        assertEquals(original.copy(content = starred.content, favorite = true, syncStatus = SyncStatus.COLOR_FAVORITE_DIRTY), starred)
     }
 
     @Test
     fun `unchanged operations do not queue writes`() {
         assertEquals(original, NoteMetadataEdits.withAccent(original, CardAccent.DEFAULT))
-        assertEquals(original, NoteMetadataEdits.withPlacement(original, false, null))
         assertEquals(original, NoteMetadataEdits.withFavorite(original, false))
     }
 
@@ -42,10 +38,9 @@ class NoteMetadataEditsTest {
     }
 
     @Test
-    fun `invalid Markdown cannot acquire a color or order comment`() {
+    fun `invalid Markdown cannot acquire a color comment`() {
         val invalid = original.copy(content = "<!-- ncnotes:metadata v99\n-->\n\nNote")
         assertNull(NoteMetadataEdits.withAccent(invalid, CardAccent.SAGE))
-        assertNull(NoteMetadataEdits.withPlacement(invalid, false, BoardPlacement(false, 0, 124000L)))
         assertTrue(NoteMetadataEdits.withFavorite(invalid, true).favorite)
     }
 }

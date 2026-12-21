@@ -31,7 +31,8 @@ data class NoteEntity(
     val favorite: Boolean = false,
     val modified: Long = 0L,
     val etag: String? = null,
-    val syncStatus: SyncStatus = SyncStatus.DIRTY
+    val syncStatus: SyncStatus = SyncStatus.DIRTY,
+    val created: Long? = null
 ) {
     /**
      * Short preview text for the card grid. Not stored in the database.

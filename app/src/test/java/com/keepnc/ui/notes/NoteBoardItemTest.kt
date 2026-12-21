@@ -52,15 +52,4 @@ class NoteBoardItemTest {
             buildNoteBoardItems(listOf(regular, unpinned, favorite2))
         )
     }
-    @Test
-    fun `drag slots follow the actual section headers`() {
-        val mixed = buildNoteBoardItems(listOf(regular, favorite, regular2, favorite2))
-        assertEquals(listOf(null, 0, 1, null, 0, 1), mixed.indices.map { mixed.groupSlotAt(it) })
-        val favoritesOnly = buildNoteBoardItems(listOf(favorite, favorite2))
-        assertEquals(listOf(null, 0, 1), favoritesOnly.indices.map { favoritesOnly.groupSlotAt(it) })
-        val othersOnly = buildNoteBoardItems(listOf(regular, regular2))
-        assertEquals(listOf(null, 0, 1), othersOnly.indices.map { othersOnly.groupSlotAt(it) })
-        assertEquals(null, mixed.groupSlotAt(-1))
-        assertEquals(null, mixed.groupSlotAt(mixed.size))
-    }
 }

@@ -13,8 +13,6 @@ import com.keepnc.data.settings.NoteColorMetadata
 import com.keepnc.data.settings.NoteMetadataEdits
 import com.keepnc.data.settings.MetadataTime
 import com.keepnc.data.settings.CardAccent
-import com.keepnc.data.settings.BoardOrdering
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -139,6 +137,7 @@ class NotesRepository @Inject constructor(
             category = category,
             favorite = favorite,
             modified = now / 1000,
+            created = now / 1000,
             syncStatus = SyncStatus.DIRTY
         )
         noteDao.insert(entity)
@@ -159,7 +158,7 @@ class NotesRepository @Inject constructor(
         noteDao.update(
             existing.copy(
                 title = title,
-                content = NoteColorMetadata.preserveForEdit(existing.content, content, now, MetadataTime.fromSeconds(existing.modified)),
+                content = NoteColorMetadata.preserveForEdit(existing.content, content, now, MetadataTime.fromSeconds(existing.modified), MetadataTime.fromSeconds(existing.created)),
                 category = category,
                 favorite = favorite,
                 modified = now / 1000,
@@ -198,58 +197,6 @@ class NotesRepository @Inject constructor(
         }
     }
 
-    /** Moves only the selected card; other reservations are rebased without changing their positions. */
-    suspend fun moveBoardNote(from: Long, to: Long, after: Boolean): BoardOrderResult =
-        applyBoardPlan { BoardOrdering.planDrop(it, from, to, after) }
-
-    suspend fun setBoardPosition(id: Long, slot: Int): BoardOrderResult =
-        applyBoardPlan { BoardOrdering.planPosition(it, id, slot) }
-
-    /** A drag commits the exact snapshot shown by the UI, or does nothing if it changed. */
-    suspend fun commitBoardPreview(expectedGroup: List<NoteEntity>, id: Long, slot: Int, now: Long = System.currentTimeMillis()): BoardOrderResult =
-        applyBoardPlan { notes ->
-            val favorite = expectedGroup.firstOrNull { it.id == id }?.favorite
-                ?: return@applyBoardPlan BoardOrdering.MovePlan.Rejected
-            val group = BoardOrdering.sort(notes.filter { it.favorite == favorite })
-            if (group != expectedGroup) BoardOrdering.MovePlan.Rejected
-            else BoardOrdering.planPosition(group, id, slot, now)
-        }
-
-    private suspend fun applyBoardPlan(
-        createPlan: (List<NoteEntity>) -> BoardOrdering.MovePlan
-    ): BoardOrderResult = withContext(ioDispatcher) {
-        syncMutex.withLock {
-            val notes = noteDao.getAllNotes().first()
-            val plan = when (val result = createPlan(notes)) {
-                BoardOrdering.MovePlan.NeedsSync -> return@withLock BoardOrderResult.NEEDS_SYNC
-                BoardOrdering.MovePlan.Rejected -> return@withLock BoardOrderResult.UNCHANGED
-                is BoardOrdering.MovePlan.Changes -> result
-            }
-            val changed = mutableListOf<NoteEntity>()
-            for ((id, placement) in plan.placements) {
-                val local = noteDao.getNoteById(id) ?: return@withLock BoardOrderResult.UNCHANGED
-                val updated = NoteMetadataEdits.withPlacement(local, placement.favorite, placement, id == plan.movedId)
-                    ?: return@withLock BoardOrderResult.INVALID_CONTENT
-                if (updated != local) changed.add(updated)
-            }
-            if (changed.isEmpty()) return@withLock BoardOrderResult.UNCHANGED
-            noteDao.updateAll(changed)
-            BoardOrderResult.SAVED
-        }
-    }
-
-    suspend fun resetBoardPosition(id: Long): BoardOrderResult = withContext(ioDispatcher) {
-        syncMutex.withLock {
-            val local = noteDao.getNoteById(id) ?: return@withLock BoardOrderResult.UNCHANGED
-            if (local.syncStatus == SyncStatus.PENDING_DELETE) return@withLock BoardOrderResult.UNCHANGED
-            val updated = NoteMetadataEdits.withPlacement(local, local.favorite, null)
-                ?: return@withLock BoardOrderResult.INVALID_CONTENT
-            if (updated == local) return@withLock BoardOrderResult.UNCHANGED
-            noteDao.update(updated)
-            BoardOrderResult.SAVED
-        }
-    }
-
     /** Merge only locally changed metadata fields into the full latest remote Markdown. */
     private suspend fun pushMetadataChange(local: NoteEntity) {
         val serverId = local.serverId ?: error("Missing server ID for queued metadata change")
@@ -263,7 +210,7 @@ class NotesRepository @Inject constructor(
             local.content, remoteContent, MetadataTime.fromSeconds(remote.modified),
             metadataOnly = true, preferLocalColor = MetadataField.COLOR in fields,
             remoteCreated = MetadataTime.fromSeconds(remote.created),
-            mergeColor = MetadataField.COLOR in fields, mergeOrder = MetadataField.ORDER in fields
+            mergeColor = MetadataField.COLOR in fields
         ) ?: error("Cannot safely merge the Markdown metadata")
         val favorite = local.favorite.takeIf { MetadataField.FAVORITE in local.syncStatus.pendingFields }
         val result = if (updated == remoteContent && (favorite == null || favorite == remote.favorite)) remote else {
@@ -383,10 +330,11 @@ class NotesRepository @Inject constructor(
     }
 
     private suspend fun createOnServer(note: NoteEntity) {
+        val content = NoteColorMetadata.withoutRetiredOrder(note.content) ?: note.content
         val dto = notesApi.createNote(
-            NoteCreateRequest(note.title, note.content, note.category, note.favorite, note.modified.takeIf { it > 0 })
+            NoteCreateRequest(note.title, content, note.category, note.favorite, note.modified.takeIf { it > 0 })
         )
-        reconcilePushedNote(pushedSnapshot = note, dto = dto, wasCreatedOnServer = true, sentContent = note.content)
+        reconcilePushedNote(pushedSnapshot = note, dto = dto, wasCreatedOnServer = true, sentContent = content)
     }
 
     /** Preserve metadata from concurrent clients even when sending a full local text edit. */
@@ -443,14 +391,14 @@ class NotesRepository @Inject constructor(
         val index = notesApi.getNoteIndex()
         val serverIds = index.map { it.id }
         validateInventory(serverIds)
-        val changed = mutableListOf<Long>()
+        val changed = mutableListOf<NoteSummaryDto>()
         for (summary in index) {
             val candidates = local[summary.id].orEmpty()
             // Deduplicate even when the document itself has not changed. Never delete
             // an unsent local edit solely because another cache entry has the same ID.
             val primary = if (candidates.size > 1) primaryNote(summary.id) else candidates.firstOrNull()
             if (primary == null || (primary.syncStatus == SyncStatus.SYNCED && needsDownload(summary, primary))) {
-                changed.add(summary.id)
+                changed.add(summary)
             }
         }
         Log.d(tag, "Server index: ${index.size} notes, ${changed.size} bodies to download")
@@ -458,8 +406,12 @@ class NotesRepository @Inject constructor(
         // Bound concurrency for large external changes; do not download unchanged notes.
         for (batch in changed.chunked(6)) {
             val documents = coroutineScope {
-                batch.map { id ->
-                    async { notesApi.getNote(id).also { checkRemoteDocument(it, id) } }
+                batch.map { summary ->
+                    async {
+                        val document = notesApi.getNote(summary.id)
+                        checkRemoteDocument(document, summary.id)
+                        document.copy(created = document.created ?: summary.created)
+                    }
                 }.awaitAll()
             }
             for (document in documents) applyRemoteDocument(document)
@@ -479,7 +431,8 @@ class NotesRepository @Inject constructor(
         if (summary.modified != null && summary.modified != local.modified) return true
         if (summary.title != null && summary.title != local.title) return true
         if (summary.category != null && summary.category != local.category) return true
-        return false
+        if (summary.created != null && local.created == null) return true
+        return !summary.readonly && NoteColorMetadata.withoutRetiredOrder(local.content) != null
     }
 
     private suspend fun primaryNote(serverId: Long): NoteEntity? {
@@ -499,21 +452,25 @@ class NotesRepository @Inject constructor(
         }
     }
 
-    private suspend fun applyRemoteDocument(dto: NoteDto) {
-        checkRemoteDocument(dto, dto.id)
+    private suspend fun applyRemoteDocument(document: NoteDto) {
+        checkRemoteDocument(document, document.id)
+        val before = primaryNote(document.id)
+        if (before != null && before.syncStatus != SyncStatus.SYNCED) return
+        val dto = removeRetiredOrder(document)
+        checkRemoteDocument(dto, document.id)
         // Re-read after the network request: a local edit/delete may have happened in the meantime.
         val primary = primaryNote(dto.id)
         if (primary == null) {
-            noteDao.insert(dto.toEntity())
+            if (before == null) noteDao.insert(dto.toEntity())
         } else if (primary.syncStatus == SyncStatus.SYNCED) {
             val updated = primary.copy(
                 title = dto.title.orEmpty(), content = checkNotNull(dto.content),
                 category = dto.category.orEmpty(), favorite = dto.favorite,
-                etag = dto.etag, modified = dto.modified
+                etag = dto.etag, modified = dto.modified, created = primary.created ?: dto.created
             )
             if (updated != primary) noteDao.updateSyncedFromServer(
                 primary.id, dto.id, updated.title, updated.content, updated.category,
-                updated.favorite, updated.etag, updated.modified
+                updated.favorite, updated.etag, updated.modified, updated.created
             )
         }
     }
@@ -526,6 +483,24 @@ class NotesRepository @Inject constructor(
             it.syncStatus == SyncStatus.SYNCED && it.serverId !in present
         }.map { it.id }
         for (batch in removed.chunked(500)) noteDao.deleteSyncedByIds(batch)
+    }
+
+    /** A conditional, byte-preserving cleanup of retired V1 fields; only affected documents are written. */
+    private suspend fun removeRetiredOrder(dto: NoteDto): NoteDto {
+        val content = dto.content?.let(NoteColorMetadata::withoutRetiredOrder) ?: return dto
+        val etag = dto.etag?.takeIf { it.isNotBlank() } ?: return dto
+        if (dto.readonly) return dto
+        if (noteDao.getNoteByServerId(dto.id)?.syncStatus?.let { it != SyncStatus.SYNCED } == true) return dto
+        return try {
+            val result = notesApi.updateNoteContent(dto.id, httpEtag(etag), NoteContentUpdateRequest(content, dto.modified))
+            check(!result.error && result.id == dto.id && result.content == content) { "Server did not retain cleaned metadata" }
+            result.copy(created = dto.created ?: result.created)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Log.w(tag, "Retired metadata cleanup will retry for note ${dto.id}: ${failure.message}")
+            dto
+        }
     }
 
     // Notes returns a bare ETag in JSON, but HTTP If-Match uses the quoted entity-tag.
@@ -662,6 +637,7 @@ class NotesRepository @Inject constructor(
                         etag = dto.etag,
                         modified = dto.modified,
                         content = dto.content ?: latest.content,
+                        created = latest.created ?: dto.created,
                         syncStatus = SyncStatus.SYNCED
                     )
                 )
@@ -696,9 +672,7 @@ fun NoteDto.toEntity() = NoteEntity(
     category = category ?: "",
     favorite = favorite,
     modified = modified,
+    created = created,
     etag = etag,
     syncStatus = SyncStatus.SYNCED
 )
-
-/** Outcome of a local board reorder. Successful changes are queued for synchronization. */
-enum class BoardOrderResult { SAVED, UNCHANGED, NEEDS_SYNC, INVALID_CONTENT }

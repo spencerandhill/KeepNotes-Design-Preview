@@ -19,20 +19,20 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface NoteDao {
 
-    /** All non-deleted notes, pinned first, then by last-modified descending. */
-    @Query("SELECT * FROM notes WHERE syncStatus != 'PENDING_DELETE' ORDER BY favorite DESC, modified DESC")
+    /** All non-deleted notes, creation-date sorting is applied in the ViewModel. */
+    @Query("SELECT * FROM notes WHERE syncStatus != 'PENDING_DELETE' ORDER BY favorite DESC, id DESC")
     fun getAllNotes(): Flow<List<NoteEntity>>
 
     /** Notes filtered by category. */
-    @Query("SELECT * FROM notes WHERE syncStatus != 'PENDING_DELETE' AND category = :category ORDER BY favorite DESC, modified DESC")
+    @Query("SELECT * FROM notes WHERE syncStatus != 'PENDING_DELETE' AND category = :category ORDER BY favorite DESC, id DESC")
     fun getNotesByCategory(category: String): Flow<List<NoteEntity>>
 
     /** Only pinned (favorite) notes. */
-    @Query("SELECT * FROM notes WHERE syncStatus != 'PENDING_DELETE' AND favorite = 1 ORDER BY modified DESC")
+    @Query("SELECT * FROM notes WHERE syncStatus != 'PENDING_DELETE' AND favorite = 1 ORDER BY id DESC")
     fun getFavorites(): Flow<List<NoteEntity>>
 
     /** Full-text search across title and content. */
-    @Query("SELECT * FROM notes WHERE syncStatus != 'PENDING_DELETE' AND (title LIKE '%' || :query || '%' OR content LIKE '%' || :query || '%') ORDER BY modified DESC")
+    @Query("SELECT * FROM notes WHERE syncStatus != 'PENDING_DELETE' AND (title LIKE '%' || :query || '%' OR content LIKE '%' || :query || '%') ORDER BY id DESC")
     fun searchNotes(query: String): Flow<List<NoteEntity>>
 
     /** Distinct non-empty categories, sorted alphabetically — used to populate the drawer. */
@@ -72,21 +72,17 @@ interface NoteDao {
     /** Atomically apply a remote document only if no local edit/delete has been queued. */
     @Query("""
         UPDATE notes SET title = :title, content = :content, category = :category,
-            favorite = :favorite, etag = :etag, modified = :modified
+            favorite = :favorite, etag = :etag, modified = :modified, created = :created
         WHERE id = :id AND serverId = :serverId AND syncStatus = 'SYNCED'
     """)
     suspend fun updateSyncedFromServer(
         id: Long, serverId: Long, title: String, content: String, category: String,
-        favorite: Boolean, etag: String?, modified: Long
+        favorite: Boolean, etag: String?, modified: Long, created: Long?
     )
 
     /** Only delete synced cache rows; pending changes must survive a remote refresh. */
     @Query("DELETE FROM notes WHERE id IN (:ids) AND syncStatus = 'SYNCED'")
     suspend fun deleteSyncedByIds(ids: List<Long>)
-
-    /** Apply a complete local reorder atomically. */
-    @Update
-    suspend fun updateAll(notes: List<NoteEntity>)
 
     @Delete
     suspend fun delete(note: NoteEntity)

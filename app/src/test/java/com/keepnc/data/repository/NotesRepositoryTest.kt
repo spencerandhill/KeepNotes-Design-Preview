@@ -310,75 +310,10 @@ class NotesRepositoryTest {
     }
 
     @Test
-    fun `order queued locally merges with remote text and color and preserves modification date`() = runTest(testDispatcher) {
-        val old = NoteEntity(id = 1L, serverId = 101L, content = "Old text", modified = 10L, syncStatus = SyncStatus.SYNCED)
-        val other = NoteEntity(id = 2L, serverId = 102L, content = "Other", modified = 20L, syncStatus = SyncStatus.SYNCED)
-        fakeDao.notes[1L] = old
-        fakeDao.notes[2L] = other
-        fakeApi.remoteNotes.add(NoteDto(id = 101L, content = NoteColorMetadata.withAccent("Remote edit", com.keepnc.data.settings.CardAccent.SAGE)!!, modified = 12L, etag = "a"))
-        fakeApi.remoteNotes.add(NoteDto(id = 102L, content = "Other", modified = 20L, etag = "b"))
-        assertEquals(BoardOrderResult.SAVED, repository.setBoardPosition(1L, 0))
-        assertEquals(SyncStatus.ORDER_DIRTY, fakeDao.notes[1L]?.syncStatus)
-        assertEquals("Old text", com.keepnc.data.settings.NoteColorMetadata.split(fakeDao.notes[1L]!!.content).body)
-        assertEquals(other, fakeDao.notes[2L])
-        assertTrue(repository.syncWithServer().isSuccess)
-        val saved = fakeApi.remoteNotes.first { it.id == 101L }
-        assertEquals("Remote edit", com.keepnc.data.settings.NoteColorMetadata.split(saved.content!!).body)
-        assertEquals("sage", com.keepnc.data.settings.NoteColorMetadata.split(saved.content).key)
-        assertEquals(0, NoteColorMetadata.placement(saved.content, false)?.slot)
-        assertEquals(12L, saved.modified)
-        assertEquals(BoardOrderResult.SAVED, repository.resetBoardPosition(1L))
-        assertTrue(repository.syncWithServer().isSuccess)
-        val reset = fakeApi.remoteNotes.first { it.id == 101L }
-        assertMetadata("Remote edit", "sage", reset.content)
-        assertNull(NoteColorMetadata.placement(reset.content!!, false))
-        assertEquals(12L, reset.modified)
-    }
-
-    @Test
-    fun `queued color and order coexist and retry conflict without losing local markers`() = runTest(testDispatcher) {
-        fakeDao.notes[1L] = NoteEntity(id = 1L, serverId = 101L, content = "Body", modified = 10, syncStatus = SyncStatus.SYNCED)
-        fakeDao.notes[2L] = NoteEntity(id = 2L, serverId = 102L, content = "Other", modified = 20, syncStatus = SyncStatus.SYNCED)
-        fakeApi.remoteNotes.add(NoteDto(id = 101L, content = "Body", modified = 10, etag = "a"))
-        fakeApi.remoteNotes.add(NoteDto(id = 102L, content = "Other", modified = 20, etag = "b"))
-        assertTrue(repository.setCardAccent(1L, com.keepnc.data.settings.CardAccent.ROSE))
-        assertEquals(BoardOrderResult.SAVED, repository.setBoardPosition(1L, 0))
-        assertEquals(SyncStatus.COLOR_ORDER_DIRTY, fakeDao.notes[1L]?.syncStatus)
-        fakeApi.rejectColorUpdate = true
-        assertTrue(repository.syncWithServer().isFailure)
-        assertEquals(SyncStatus.COLOR_ORDER_DIRTY, fakeDao.notes[1L]?.syncStatus)
-        fakeApi.rejectColorUpdate = false
-        assertTrue(repository.syncWithServer().isSuccess)
-        val parts = com.keepnc.data.settings.NoteColorMetadata.split(fakeApi.remoteNotes.first { it.id == 101L }.content!!)
-        assertEquals("Body", parts.body)
-        assertEquals("rose", parts.key)
-        assertEquals(0, parts.metadata?.other?.placement?.slot)
-    }
-
-    @Test
-    fun `drag commit rejects changed snapshots and only saves the exact preview`() = runTest(testDispatcher) {
-        val one = NoteEntity(id = 1L, serverId = 101L, modified = 10L, content = "One", syncStatus = SyncStatus.SYNCED)
-        val two = NoteEntity(id = 2L, serverId = 102L, modified = 20L, content = "Two", syncStatus = SyncStatus.SYNCED)
-        fakeDao.notes[1L] = one
-        fakeDao.notes[2L] = two
-        val snapshot = listOf(two, one)
-        fakeDao.notes[2L] = two.copy(content = "Edited while dragging")
-        assertEquals(BoardOrderResult.UNCHANGED, repository.commitBoardPreview(snapshot, 1L, 0))
-        assertEquals(one, fakeDao.notes[1L])
-        assertEquals("Edited while dragging", fakeDao.notes[2L]?.content)
-        val updated = listOf(fakeDao.notes[2L]!!, one)
-        assertEquals(BoardOrderResult.SAVED, repository.commitBoardPreview(updated, 1L, 0))
-        assertEquals(listOf(1L, 2L), com.keepnc.data.settings.BoardOrdering.sort(fakeDao.notes.values.toList()).map { it.id })
-        assertEquals(0, NoteColorMetadata.placement(fakeDao.notes[1L]!!.content, false)?.slot)
-    }
-
-    @Test
     fun `favorite queues offline and merges native flag with entire latest Markdown without changing date`() = runTest(testDispatcher) {
         val cached = NoteColorMetadata.withAccent("Cached body", com.keepnc.data.settings.CardAccent.SAGE)!!
-        val latest = NoteColorMetadata.withPlacement(
-            NoteColorMetadata.withAccent("Edited on browser", com.keepnc.data.settings.CardAccent.ROSE)!!,
-            false, com.keepnc.data.settings.BoardPlacement(false, 0, 20000L)
-        )!!
+        val latest = NoteColorMetadata.withAccent("Edited on browser", com.keepnc.data.settings.CardAccent.ROSE)!!
+            .replace("\n-->", "\norder-other=auto\n-->")
         fakeDao.notes[1L] = NoteEntity(id = 1L, serverId = 101L, content = cached, modified = 10L,
             etag = "old", syncStatus = SyncStatus.SYNCED)
         fakeApi.remoteNotes.add(NoteDto(id = 101L, content = latest, category = "Work", modified = 25L, etag = "new"))
@@ -393,7 +328,7 @@ class NotesRepositoryTest {
         val remote = fakeApi.remoteNotes.single()
         assertTrue(remote.favorite)
         assertMetadata("Edited on browser", "rose", remote.content)
-        assertNotNull(NoteColorMetadata.placement(remote.content!!, false))
+        assertNull(NoteColorMetadata.withoutRetiredOrder(remote.content!!))
         assertEquals(25L, remote.modified)
         assertEquals("Work", remote.category)
         assertEquals(SyncStatus.SYNCED, fakeDao.notes[1L]?.syncStatus)
@@ -406,15 +341,14 @@ class NotesRepositoryTest {
     }
 
     @Test
-    fun `favorite composes with existing pending color and order and retries conflict`() = runTest(testDispatcher) {
+    fun `favorite composes with existing pending color and retries conflict`() = runTest(testDispatcher) {
         fakeDao.notes[1L] = NoteEntity(id = 1L, serverId = 101L, content = "Body", modified = 10L, syncStatus = SyncStatus.SYNCED)
         fakeDao.notes[2L] = NoteEntity(id = 2L, serverId = 102L, content = "Other", modified = 20L, syncStatus = SyncStatus.SYNCED)
         fakeApi.remoteNotes.add(NoteDto(id = 101L, content = "Body", modified = 10L, etag = "a"))
         fakeApi.remoteNotes.add(NoteDto(id = 102L, content = "Other", modified = 20L, etag = "b"))
         assertTrue(repository.setCardAccent(1L, com.keepnc.data.settings.CardAccent.SAGE))
-        assertEquals(BoardOrderResult.SAVED, repository.setBoardPosition(1L, 0))
         assertTrue(repository.setNoteFavorite(1L, true))
-        assertEquals(SyncStatus.COLOR_ORDER_FAVORITE_DIRTY, fakeDao.notes[1L]?.syncStatus)
+        assertEquals(SyncStatus.COLOR_FAVORITE_DIRTY, fakeDao.notes[1L]?.syncStatus)
         val local = fakeDao.notes[1L]!!
         fakeApi.rejectColorUpdate = true
         assertTrue(repository.syncWithServer().isFailure)
@@ -446,41 +380,37 @@ class NotesRepositoryTest {
         assertEquals("New note", NoteColorMetadata.split(fakeApi.remoteNotes.single().content!!).body)
     }
 
-    @Test
-    fun `repository restores both manually remembered group positions and reset affects one group only`() = runTest(testDispatcher) {
-        val notes = listOf(
-            NoteEntity(id = 1L, serverId = 101L, content = "One", modified = 10L, syncStatus = SyncStatus.SYNCED),
-            NoteEntity(id = 2L, serverId = 102L, content = "Two", modified = 20L, syncStatus = SyncStatus.SYNCED),
-            NoteEntity(id = 3L, serverId = 103L, content = "Three", modified = 30L, favorite = true, syncStatus = SyncStatus.SYNCED)
-        )
-        notes.forEach {
-            fakeDao.notes[it.id] = it
-            fakeApi.remoteNotes.add(NoteDto(id = it.serverId!!, content = it.content, modified = it.modified,
-                favorite = it.favorite, etag = "initial-${it.id}"))
-        }
-        assertEquals(BoardOrderResult.SAVED, repository.setBoardPosition(1L, 0))
-        val normal = fakeDao.notes[1L]!!.content
-        assertTrue(repository.setNoteFavorite(1L, true))
-        assertEquals(normal, fakeDao.notes[1L]!!.content)
-        assertEquals(BoardOrderResult.SAVED, repository.setBoardPosition(1L, 0))
-        val dual = fakeDao.notes[1L]!!.content
-        assertEquals(0, com.keepnc.data.settings.NoteColorMetadata.placement(dual, false)?.slot)
-        assertEquals(0, com.keepnc.data.settings.NoteColorMetadata.placement(dual, true)?.slot)
-        assertTrue(repository.setNoteFavorite(1L, false))
-        assertEquals(listOf(3L,1L,2L), com.keepnc.data.settings.BoardOrdering.sort(fakeDao.notes.values.toList()).map { it.id })
-        assertTrue(repository.syncWithServer().isSuccess)
-        assertEquals(dual, fakeApi.remoteNotes.first { it.id == 101L }.content)
-        assertEquals(10L, fakeApi.remoteNotes.first { it.id == 101L }.modified)
-        assertEquals(BoardOrderResult.SAVED, repository.resetBoardPosition(1L))
-        assertNull(com.keepnc.data.settings.NoteColorMetadata.placement(fakeDao.notes[1L]!!.content, false))
-        assertNotNull(com.keepnc.data.settings.NoteColorMetadata.placement(fakeDao.notes[1L]!!.content, true))
-    }
-
     private fun assertMetadata(body: String, color: String?, content: String?) {
         val parts = NoteColorMetadata.split(checkNotNull(content))
         assertEquals(body, parts.body)
         assertEquals(color, parts.key)
         assertNotNull(parts.metadata)
+    }
+
+    @Test
+    fun `retired V1 fields are removed once and subsequent ETag checks transfer no bodies`() = runTest(testDispatcher) {
+        val current = NoteColorMetadata.create("Body\r\n", 10000L, "web")
+        val old = current.replace("\n-->", "\norder-other=auto\norder-favorite=auto\nreordered-at=unknown\n-->")
+        fakeApi.remoteNotes.add(NoteDto(id = 101L, content = old, modified = 45, etag = "old"))
+        fakeDao.notes[1L] = NoteEntity(id = 1L, serverId = 101L, content = old, modified = 45, etag = "old", syncStatus = SyncStatus.SYNCED)
+        assertTrue(repository.syncWithServer().isSuccess)
+        assertEquals(current, fakeApi.remoteNotes.single().content)
+        assertEquals(45L, fakeApi.remoteNotes.single().modified)
+        assertEquals(listOf(101L), fakeApi.writtenIds)
+        fakeApi.downloadedIds.clear()
+        assertTrue(repository.syncWithServer().isSuccess)
+        assertTrue(fakeApi.downloadedIds.isEmpty())
+        assertEquals(listOf(101L), fakeApi.writtenIds)
+    }
+
+    @Test
+    fun `API creation date is cached for raw notes and not changed by server edits`() = runTest(testDispatcher) {
+        fakeApi.remoteNotes.add(NoteDto(id = 101L, content = "Raw", modified = 45, etag = "a", created = 10))
+        assertTrue(repository.syncWithServer().isSuccess)
+        assertEquals(10L, fakeDao.notes.values.single().created)
+        fakeApi.remoteNotes[0] = fakeApi.remoteNotes[0].copy(content = "Edited", modified = 60, etag = "b", created = null)
+        assertTrue(repository.syncWithServer().isSuccess)
+        assertEquals(10L, fakeDao.notes.values.single().created)
     }
 
     @Test
@@ -617,11 +547,11 @@ class NotesRepositoryTest {
         override fun getCategories(): Flow<List<String>> = flowOf(notes.values.map { it.category }.distinct())
         override suspend fun getSyncSnapshot(): List<NoteEntity> = notes.values.filter { it.serverId != null }.sortedBy { it.id }
         override suspend fun updateSyncedFromServer(id: Long, serverId: Long, title: String, content: String,
-            category: String, favorite: Boolean, etag: String?, modified: Long) {
+            category: String, favorite: Boolean, etag: String?, modified: Long, created: Long?) {
             val current = notes[id] ?: return
             if (current.serverId == serverId && current.syncStatus == SyncStatus.SYNCED) {
                 notes[id] = current.copy(title = title, content = content, category = category,
-                    favorite = favorite, etag = etag, modified = modified)
+                    favorite = favorite, etag = etag, modified = modified, created = created)
             }
         }
         override suspend fun deleteSyncedByIds(ids: List<Long>) {
@@ -638,7 +568,6 @@ class NotesRepositoryTest {
             notes[newId] = created
             return newId
         }
-        override suspend fun updateAll(notes: List<NoteEntity>) { notes.forEach { update(it) } }
         override suspend fun update(note: NoteEntity) {
             notes[note.id] = note
         }
@@ -676,7 +605,7 @@ class NotesRepositoryTest {
         override suspend fun getNoteIndex(): List<NoteSummaryDto> {
             getIndexCalls++
             return remoteNotes.map {
-                NoteSummaryDto(it.id, it.etag, it.modified, it.title, it.category, it.favorite, it.readonly)
+                NoteSummaryDto(it.id, it.etag, it.modified, it.title, it.category, it.favorite, it.readonly, it.created)
             }
         }
         override suspend fun getNote(id: Long): NoteDto {

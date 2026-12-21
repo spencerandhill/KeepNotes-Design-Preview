@@ -5,19 +5,14 @@ import org.junit.Test
 
 class SyncStatusTest {
     private val color = MetadataField.COLOR
-    private val order = MetadataField.ORDER
     private val favorite = MetadataField.FAVORITE
 
     private val persistedStates = mapOf(
         "SYNCED" to emptySet(),
         "DIRTY" to emptySet(),
         "COLOR_DIRTY" to setOf(color),
-        "ORDER_DIRTY" to setOf(order),
-        "COLOR_ORDER_DIRTY" to setOf(color, order),
         "FAVORITE_DIRTY" to setOf(favorite),
         "COLOR_FAVORITE_DIRTY" to setOf(color, favorite),
-        "ORDER_FAVORITE_DIRTY" to setOf(order, favorite),
-        "COLOR_ORDER_FAVORITE_DIRTY" to setOf(color, order, favorite),
         "PENDING_DELETE" to emptySet()
     )
 

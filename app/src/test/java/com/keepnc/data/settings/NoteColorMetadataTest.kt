@@ -50,39 +50,25 @@ class NoteColorMetadataTest {
         assertNull(NoteColorMetadata.withAccent(old, CardAccent.SKY))
     }
 
-    @Test fun `both independent order records keep their timestamps and reset writes a tombstone`() {
-        val text = NoteColorMetadata.create("Note", now - 1000, "web")
-        val normal = BoardPlacement(false, 1, orderedAt = now)
-        val favorite = BoardPlacement(true, 0, orderedAt = now + 100)
-        val first = NoteColorMetadata.withPlacement(text, false, normal)!!
-        val both = NoteColorMetadata.withPlacement(first, true, favorite)!!
-        assertEquals(normal, NoteColorMetadata.placement(both, false))
-        assertEquals(favorite, NoteColorMetadata.placement(both, true))
-        val edited = NoteColorMetadata.preserveForEdit(both, "Edited", now + 200)
-        assertEquals("Edited", NoteColorMetadata.split(edited).body)
-        assertEquals(now + 200, NoteColorMetadata.split(edited).metadata?.modifiedAt)
-        assertEquals(now + 100, NoteColorMetadata.split(edited).metadata?.reorderedAt)
-        val reset = NoteColorMetadata.withPlacement(edited, true, null, now + 300)!!
-        assertNull(NoteColorMetadata.placement(reset, true))
-        assertEquals(normal, NoteColorMetadata.placement(reset, false))
-        assertEquals(now + 300, NoteColorMetadata.split(reset).metadata?.favorite?.revision)
-        val merged = NoteColorMetadata.mergeForSync(both, reset, null, metadataOnly = true)!!
-        assertNull(NoteColorMetadata.placement(merged, true))
-    }
-
-    @Test fun `new positions and text changes merge independently across devices`() {
-        val baseline = NoteColorMetadata.create("Original", now - 1000, "android")
-        val local = NoteColorMetadata.withPlacement(baseline, false, BoardPlacement(false, 2, orderedAt = now))!!
-        val changed = NoteColorMetadata.preserveForEdit(baseline, "Remote text", now + 10)
-        val remote = NoteColorMetadata.withPlacement(changed, true, BoardPlacement(true, 1, orderedAt = now + 20))!!
-        val merged = NoteColorMetadata.mergeForSync(local, remote, null, metadataOnly = true, mergeColor = false)!!
-        assertEquals("Remote text", NoteColorMetadata.split(merged).body)
-        assertEquals(2, NoteColorMetadata.placement(merged, false)?.slot)
-        assertEquals(1, NoteColorMetadata.placement(merged, true)?.slot)
+    @Test fun `retired order fields are removed without changing other bytes or creating new fields`() {
+        val current = NoteColorMetadata.create("Body\r\n\r\norder-other=literal", now, "web", CardAccent.SAGE)
+            .replace("\n-->", "\nfuture-field=example\n-->").replace("\n", "\r\n")
+        val old = current.replace("\r\n-->", "\r\nreordered-at=unknown\r\norder-other=auto\r\norder-favorite=auto\r\n-->")
+        assertEquals(current, NoteColorMetadata.withoutRetiredOrder(old))
+        assertNull(NoteColorMetadata.withoutRetiredOrder(current))
+        assertEquals(now, NoteColorMetadata.creation(old))
+        val edited = NoteColorMetadata.preserveForEdit(old, "Edited", now + 100)
+        assertEquals(now, NoteColorMetadata.creation(edited))
+        assertEquals(CardAccent.SAGE, NoteColorMetadata.accent(edited))
+        assertFalse(edited.contains("order-other="))
+        assertFalse(edited.contains("reordered-at="))
+        assertFalse(edited.contains("order-favorite="))
+        assertEquals("example", NoteColorMetadata.split(edited).metadata?.extra?.get("future-field"))
     }
 
     @Test fun `unknown versions are not silently replaced`() {
         val content = "<!-- ncnotes:metadata v99\nfuture=value\n-->\n\nNote"
-        assertNull(NoteColorMetadata.withPlacement(content, false, BoardPlacement(false, 0, orderedAt = now)))
+        assertNull(NoteColorMetadata.withAccent(content, CardAccent.SAGE))
+        assertNull(NoteColorMetadata.withoutRetiredOrder(content))
     }
 }
