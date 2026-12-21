@@ -1,5 +1,6 @@
 package com.keepnc.data.settings
 
+import java.time.LocalDate
 import org.commonmark.node.HtmlBlock
 import org.commonmark.parser.Parser
 
@@ -72,23 +73,42 @@ object NoteColorMetadata {
     }
 
     /** Legacy documents may have a real creation date in a simple YAML front matter block. */
-    internal fun knownCreation(body: String): Long? {
+    private fun creationField(body: String): String? {
         val front = Regex("\\A---\\r?\\n([\\s\\S]*?)\\r?\\n---(?:\\r?\\n|$)").find(body) ?: return null
         val line = Regex("(?m)^(?:created|created-at|created_at|creationDate):[ \\t]*([^\\r\\n]+)").find(front.groupValues[1])
             ?: return null
-        return MetadataTime.decode(line.groupValues[1].trim().trim('"', '\''))
+        return line.groupValues[1].trim().trim('"', '\'')
+    }
+
+    internal fun knownCreation(body: String): Long? = MetadataTime.decode(creationField(body))
+
+    /** A date without a time zone is kept as a calendar date, not a fictional instant. */
+    private fun knownCreationDate(body: String): String? = creationField(body)?.let { raw ->
+        runCatching { LocalDate.parse(raw).toString() }.getOrNull()
     }
 
     internal fun metadata(parts: Parts, modified: Long? = null, created: Long? = null): DocumentMetadata? {
         if (parts.unsupported) return null
-        parts.metadata?.let { return it.copy(createdAt = it.createdAt ?: created ?: knownCreation(parts.body), modifiedAt = listOfNotNull(it.modifiedAt, modified).maxOrNull()) }
+        val calendarDate = knownCreationDate(parts.body)
+        val dateField = calendarDate?.let { mapOf("created-date" to it) }.orEmpty()
+        val previous = parts.metadata
+        val hasCalendarDate = calendarDate != null || previous?.extra?.containsKey("created-date") == true
+        val creation = previous?.createdAt ?: knownCreation(parts.body) ?: if (hasCalendarDate) null else created
+        if (previous != null) {
+            return previous.copy(
+                createdAt = creation,
+                modifiedAt = listOfNotNull(previous.modifiedAt, modified).maxOrNull(),
+                extra = dateField + previous.extra
+            )
+        }
         val placements = BoardPlacements.decode(parts.order) ?: return null
         return DocumentMetadata(
-            createdAt = created ?: knownCreation(parts.body),
+            createdAt = creation,
             modifiedAt = modified,
             color = parts.key,
             other = SectionOrder(placements.other),
-            favorite = SectionOrder(placements.favorite)
+            favorite = SectionOrder(placements.favorite),
+            extra = dateField
         )
     }
 

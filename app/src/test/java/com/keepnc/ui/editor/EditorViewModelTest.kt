@@ -774,14 +774,15 @@ class EditorViewModelTest {
             syncGate?.await()
             return emptyList()
         }
-        override suspend fun getNote(id: Long): NoteDto = NoteDto(id = id)
+        override suspend fun getNote(id: Long): NoteDto = NoteDto(id = id, etag = "remote", content = "Remote text")
         override suspend fun createNote(note: NoteCreateRequest): NoteDto {
             syncGate?.await()
             return NoteDto(id = 999L, favorite = note.favorite)
         }
         override suspend fun updateNote(id: Long, note: NoteUpdateRequest, etag: String?): NoteDto {
             syncGate?.await()
-            return NoteDto(id = id, favorite = note.favorite)
+            return NoteDto(id = id, etag = "updated", title = note.title, content = note.content,
+                category = note.category, favorite = note.favorite, modified = note.modified ?: 0L)
         }
         override suspend fun updateNoteContent(id: Long, etag: String, note: com.keepnc.data.remote.dto.NoteContentUpdateRequest): NoteDto =
             error("Color sync is not used in this test")

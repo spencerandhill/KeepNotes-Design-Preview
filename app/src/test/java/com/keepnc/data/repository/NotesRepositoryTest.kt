@@ -493,6 +493,17 @@ class NotesRepositoryTest {
         assertEquals("Shared", fakeApi.remoteNotes.first { it.id == 100L }.content)
     }
 
+    @Test
+    fun `migration preserves a known calendar date without inventing time of day`() {
+        val old = "---\ncreated: 2020-03-19\n---\nOld text"
+        val migrated = NoteColorMetadata.initialize(old, 20000L, 10000L)!!
+        val parts = NoteColorMetadata.split(migrated)
+        assertEquals(old, parts.body)
+        assertEquals("2020-03-19", parts.metadata!!.extra["created-date"])
+        assertNull(parts.metadata!!.createdAt)
+        assertEquals(20000L, parts.metadata!!.modifiedAt)
+    }
+
     private class FakeNoteDao : NoteDao {
         val notes = mutableMapOf<Long, NoteEntity>()
 

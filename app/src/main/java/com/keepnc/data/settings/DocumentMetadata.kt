@@ -8,7 +8,7 @@ internal object MetadataTime {
     private val format = DateTimeFormatterBuilder().appendInstant(3).toFormatter()
     fun encode(value: Long?): String = value?.let { format.format(Instant.ofEpochMilli(it)) } ?: "unknown"
     fun decode(value: String?): Long? = runCatching { Instant.parse(value).toEpochMilli() }
-        .getOrNull()?.takeIf { it > 0 }
+        .getOrNull()?.takeIf { it in 1..253402300799999L }
     fun fromSeconds(value: Long?): Long? = value?.takeIf { it in 1..253402300799L }?.times(1000)
 }
 
