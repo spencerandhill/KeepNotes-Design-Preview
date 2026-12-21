@@ -56,9 +56,8 @@ class BoardDragSessionTest {
         assertEquals(notes, drag.preview.displayNotes)
         assertTrue(drag.hover(99) is BoardDragSession.Preview.Inactive)
         val unsynced = notes.map { if (it.id == 4L) it.copy(serverId = null) else it }
-        assertEquals(BoardDragSession.Blocked.NEEDS_SYNC,
-            (BoardDragSession(unsynced, BoardDragCard(1, false)).hover(0) as BoardDragSession.Preview.Inactive).blocked)
-        val invalid = notes.map { if (it.id == 1L) it.copy(content = "```\nunfinished") else it }
+        assertTrue(BoardDragSession(unsynced, BoardDragCard(1, false)).hover(0) is BoardDragSession.Preview.Ready)
+        val invalid = notes.map { if (it.id == 1L) it.copy(content = "<!-- ncnotes:metadata v99\n-->\n\nNote") else it }
         assertEquals(BoardDragSession.Blocked.INVALID_CONTENT,
             (BoardDragSession(invalid, BoardDragCard(1, false)).hover(0) as BoardDragSession.Preview.Inactive).blocked)
     }

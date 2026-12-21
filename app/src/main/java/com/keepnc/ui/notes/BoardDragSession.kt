@@ -14,6 +14,7 @@ internal class BoardDragSession(
     val original: List<NoteEntity>,
     val source: BoardDragCard
 ) {
+    val placementTime = System.currentTimeMillis()
     val group = original.filter { it.favorite == source.favorite }
 
     enum class Blocked { UNCHANGED, NEEDS_SYNC, INVALID_CONTENT }
@@ -47,15 +48,15 @@ internal class BoardDragSession(
     }
 
     private fun calculate(slot: Int): Preview {
-        val plan = when (val result = BoardOrdering.planPosition(group, source.id, slot)) {
+        val plan = when (val result = BoardOrdering.planPosition(group, source.id, slot, placementTime)) {
             BoardOrdering.MovePlan.Rejected -> return Preview.Inactive(slot, original, Blocked.UNCHANGED)
             BoardOrdering.MovePlan.NeedsSync -> return Preview.Inactive(slot, original, Blocked.NEEDS_SYNC)
-            is BoardOrdering.MovePlan.Changes -> result.placements
+            is BoardOrdering.MovePlan.Changes -> result
         }
         // Validate that Markdown can actually hold every reservation before showing a valid target.
         val changed = original.map { note ->
-            val placement = plan[note.id] ?: return@map note
-            NoteMetadataEdits.withPlacement(note, placement.favorite, placement)
+            val placement = plan.placements[note.id] ?: return@map note
+            NoteMetadataEdits.withPlacement(note, placement.favorite, placement, note.id == plan.movedId)
                 ?: return Preview.Inactive(slot, original, Blocked.INVALID_CONTENT)
         }
         val proposed = BoardOrdering.sort(changed)

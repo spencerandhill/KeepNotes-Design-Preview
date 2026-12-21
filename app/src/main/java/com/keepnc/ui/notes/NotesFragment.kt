@@ -174,7 +174,7 @@ class NotesFragment : Fragment() {
             },
             onCommit = { session, preview ->
                 saveBoardOrder(AcceptedDrag(session, preview)) {
-                    viewModel.commitBoardPreview(session.group, session.source.id, preview.requestedSlot)
+                    viewModel.commitBoardPreview(session.group, session.source.id, preview.requestedSlot, session.placementTime)
                 }
             },
             onBlocked = { blocked ->

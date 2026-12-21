@@ -6,8 +6,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BoardOrderingTest {
-    private fun note(id: Long, date: Long, favorite: Boolean = false) =
-        NoteEntity(id = id, serverId = id + 100, modified = date, content = "Note $id",
+    private fun note(id: Long, date: Long, favorite: Boolean = false, created: Long = 1L) =
+        NoteEntity(id = id, serverId = id + 100, modified = date, content = NoteColorMetadata.create("Note $id", created, "android"),
             favorite = favorite, syncStatus = SyncStatus.SYNCED)
     private fun ids(notes: List<NoteEntity>) = BoardOrdering.sort(notes).map { it.id }
     private fun apply(notes: List<NoteEntity>, plan: BoardOrdering.MovePlan): List<NoteEntity> {
@@ -31,11 +31,11 @@ class BoardOrderingTest {
     fun `new arrivals reserve space above fixed slots and another drag does not displace them`() {
         val notes = listOf(note(1,10), note(2,20), note(6,15), note(7,12))
         val moved = apply(notes, BoardOrdering.planDrop(notes, 1, 6, false))
-        val added = moved + note(8,140)
+        val added = moved + note(8,140, created = Long.MAX_VALUE / 1000000)
         assertEquals(listOf(8L,2L,1L,6L,7L), ids(added))
         val next = apply(added, BoardOrdering.planDrop(added, 7, 8, false))
         assertEquals(listOf(7L,8L,1L,2L,6L), ids(next))
-        assertEquals(2, BoardOrdering.activePlacement(next.first { it.id == 1L })?.slot)
+        assertEquals(2, ids(next).indexOf(1L))
         // Re-import from server with different device-local IDs.
         val imported = next.map { it.copy(id = it.id + 1000) }
         assertEquals(listOf(107L,108L,101L,102L,106L), BoardOrdering.sort(imported).map { it.serverId })
@@ -91,10 +91,21 @@ class BoardOrderingTest {
     }
 
     @Test
-    fun `same second uses server id and unknown unsynced members defer new reservations`() {
+    fun `same second uses server id and offline new notes can be placed`() {
         val notes = listOf(note(1,10), note(2,10))
         assertEquals(listOf(2L,1L), ids(notes))
-        assertEquals(BoardOrdering.MovePlan.NeedsSync,
-            BoardOrdering.planPosition(notes + note(3,15).copy(serverId = null), 1, 0))
+        assertTrue(BoardOrdering.planPosition(notes + note(3,15).copy(serverId = null), 1, 0) is BoardOrdering.MovePlan.Changes)
+    }
+    @Test
+    fun `legacy migration preserves current slots and removes membership snapshots`() {
+        val notes = listOf(note(1, 10), note(2, 20), note(3, 30))
+            .map { if (it.id == 1L) it.copy(content = "Note 1\n\n<!-- ncnotes:order=v1:o:0:101,102 -->") else it }
+        val converted = BoardOrdering.migrateLegacy(notes, 1000)
+        val migrated = notes.map { it.copy(content = converted[it.id] ?: it.content) }
+        assertEquals(ids(notes), ids(migrated))
+        val placement = BoardOrdering.activePlacement(migrated.first())!!
+        assertTrue(placement.knownIds.isEmpty())
+        assertNotNull(placement.orderedAt)
+        assertNull(NoteColorMetadata.split(migrated.first().content).metadata?.reorderedAt)
     }
 }

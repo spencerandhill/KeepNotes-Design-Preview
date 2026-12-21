@@ -92,7 +92,7 @@ class EditorViewModelTest {
 
         // Database should be updated immediately with stripped content and synced
         val updatedNote = fakeDao.notes[1L]!!
-        assertEquals("- [ ] Milk\n- [ ] Bread", updatedNote.content)
+        assertEquals("- [ ] Milk\n- [ ] Bread", com.keepnc.data.settings.NoteColorMetadata.split(updatedNote.content).body)
         assertEquals(SyncStatus.SYNCED, updatedNote.syncStatus)
 
         // hasChanges should be false because no user edits have been made
@@ -126,7 +126,7 @@ class EditorViewModelTest {
         assertEquals("", viewModel.content.value)
 
         val updatedNote = fakeDao.notes[2L]!!
-        assertEquals("", updatedNote.content)
+        assertEquals("", com.keepnc.data.settings.NoteColorMetadata.split(updatedNote.content).body)
         assertEquals(SyncStatus.SYNCED, updatedNote.syncStatus)
 
         assertFalse(
@@ -334,7 +334,7 @@ class EditorViewModelTest {
 
         val updatedNote = fakeDao.notes[5L]!!
         assertEquals("AutoSave Title", updatedNote.title)
-        assertEquals("AutoSave Content", updatedNote.content)
+        assertEquals("AutoSave Content", com.keepnc.data.settings.NoteColorMetadata.split(updatedNote.content).body)
         assertEquals("Ideas", updatedNote.category)
         assertTrue(updatedNote.favorite)
 
@@ -487,7 +487,7 @@ class EditorViewModelTest {
 
         assertEquals(1, fakeDao.notes.size)
         val savedNote = fakeDao.notes.values.single()
-        assertEquals("- [ ] Item 1\n- [ ] Item 2", savedNote.content)
+        assertEquals("- [ ] Item 1\n- [ ] Item 2", com.keepnc.data.settings.NoteColorMetadata.split(savedNote.content).body)
         assertEquals("Work", savedNote.category)
         assertTrue(savedNote.favorite)
         assertEquals(EditorUiState.Saved, viewModel.uiState.value)
@@ -779,7 +779,7 @@ class EditorViewModelTest {
             syncGate?.await()
             return NoteDto(id = 999L, favorite = note.favorite)
         }
-        override suspend fun updateNote(id: Long, note: NoteUpdateRequest): NoteDto {
+        override suspend fun updateNote(id: Long, note: NoteUpdateRequest, etag: String?): NoteDto {
             syncGate?.await()
             return NoteDto(id = id, favorite = note.favorite)
         }

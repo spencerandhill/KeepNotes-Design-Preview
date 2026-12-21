@@ -1,4 +1,4 @@
-# KeepNotes Design Preview 0.10
+# KeepNotes Design Preview 0.11
 
 Experimenteller Designentwurf auf Basis von KeepNotes for Nextcloud 1.2.1, Upstream-Commit
 `017df7ef0bfba410da1f50db2b006197470a6e2f` (17.12.2026).
@@ -73,3 +73,28 @@ Der Branch `design-preview` enthält auch die separate Preview-Paketkennung und 
 - Regressionstests für alle bestehenden Sync-Statuswerte und Übergänge, Metadaten-Änderungen, Favoriten-Undo und Abschnittspositionen ergänzt.
 
 Bewusst nicht geändert, da es sich nicht mehr um reine Refactorings handeln würde: Konfliktentscheidungen bei gleichzeitigen Änderungen durch mehrere Clients, Lebensdauer noch nicht bestätigter Favoriten-Änderungen bei Prozessabbruch, Verhalten der Markdown-Vorschau bei komplexen Links und mögliche doppelte Titelbereinigung in der Kachel bei wiederholtem Titeltext. Die bisherigen Einschränkungen gelten weiter.
+
+## 0.11 — gemeinsames Markdown-Metadatenformat v3
+
+Diese Beschreibung ersetzt die bisherigen Angaben zum v1/v2-Speicherformat. Neue und migrierte Notizen erhalten am Anfang einen einzelnen HTML-Kommentar. Beispiel:
+
+```markdown
+<!-- ncnotes:metadata v3
+created-by=android
+created-at=2026-12-19T10:00:00.000Z
+modified-at=2026-12-21T18:00:00.000Z
+reordered-at=2026-12-21T18:30:00.000Z
+color=sage
+color-at=2026-12-21T18:00:00.000Z
+order-other=1@2026-12-21T18:30:00.000Z
+order-favorite=auto
+-->
+
+# Notiz
+```
+
+- UTC, Millisekunden. `created-by=android|web|unknown`; Altbestände ohne belegbare Herkunft/Erstellungszeit verwenden `unknown`, das Nextcloud-Änderungsdatum und vorhandene echte Erstellungsdaten werden übernommen. `created-at` ist unveränderlich, `modified-at` dokumentiert Text-/Titel-/Kategorieänderungen, `reordered-at` manuelle Positionsänderung/Reset. Die App übernimmt bekannte ISO-Zeitpunkte aus einfachem YAML-Frontmatter und das optionale API-Feld `created`.
+- Beide Abschnitte haben unabhängige Reservierungen; `1@...` bezeichnet den zweiten Platz. `auto@...` ist ein zeitgestempelter Reset, `auto` bedeutet nie manuell platziert. Notizen mit einem bekannten Erstellungsdatum nach dem Platzierungszeitpunkt schaffen Raum am Anfang. Unbekannte Erstellungsdaten gelten als Altbestand; ältere Notizen, die den Favoritenstatus wechseln, gelten nicht mehr als neu erstellt. Neue Offline-Notizen können bereits sortiert werden.
+- Alte v1/v2-Kommentare werden gelesen und aus den auf dem vollständigen Board aufgelösten Positionen migriert. Bei nur teilweise synchronisierten oder schreibgeschützten Altbeständen können mehrere Läufe erforderlich sein. Keine künstliche Erstellungs- oder Umsortierzeit für Altdaten. Unbekannte Formatversionen werden nicht automatisch überschrieben.
+- Die Synchronisation übernimmt unabhängige Felder/Abschnitte, bei gleichzeitiger Änderung desselben Abschnitts entscheidet die jüngere Zeit, bei Gleichstand deterministisch der gespeicherte Wert. ETag-Schutz bei Updates. Inhaltliche Änderungen verwenden weiterhin die lokale Textversion; gleichzeitige Änderungen desselben Textkörpers sind kein allgemeiner Text-Merge. Zeitabweichungen zwischen offline arbeitenden Geräten können die zeitbasierte Reihenfolge beeinflussen.
+- Migration erfolgt bei Synchronisation über vollständigen Markdown-Inhalt mit If-Match und unverändertem Nextcloud-Änderungsdatum. Bei Fehlern wird der alte Stand behalten und beim nächsten Sync erneut versucht. Vor dem Test mit realen Daten ein Backup erstellen. Ältere Clients erklären den neuen Kommentar nicht; normale Markdown-Renderer blenden ihn aus, manche externe Rich-Text-Editoren entfernen HTML-Kommentare.

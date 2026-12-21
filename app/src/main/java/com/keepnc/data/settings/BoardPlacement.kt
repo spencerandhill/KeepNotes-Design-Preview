@@ -5,7 +5,12 @@ package com.keepnc.data.settings
  * The snapshot distinguishes arrivals from changes to the modification time of existing notes.
  * Only manually placed notes carry this metadata.
  */
-data class BoardPlacement(val favorite: Boolean, val slot: Int, val knownIds: Set<Long>) {
+data class BoardPlacement(
+    val favorite: Boolean,
+    val slot: Int,
+    val knownIds: Set<Long> = emptySet(),
+    val orderedAt: Long? = null
+) {
     fun encode(): String = "v1:${encodeSection()}"
 
     internal fun encodeSection(): String =

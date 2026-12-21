@@ -152,8 +152,8 @@ class NotesViewModel @Inject constructor(
     suspend fun setBoardPosition(id: Long, slot: Int): BoardOrderResult =
         repository.setBoardPosition(id, slot).also { syncBoardChange(it) }
 
-    suspend fun commitBoardPreview(expectedGroup: List<NoteEntity>, id: Long, slot: Int): BoardOrderResult =
-        repository.commitBoardPreview(expectedGroup, id, slot).also { syncBoardChange(it) }
+    suspend fun commitBoardPreview(expectedGroup: List<NoteEntity>, id: Long, slot: Int, now: Long): BoardOrderResult =
+        repository.commitBoardPreview(expectedGroup, id, slot, now).also { syncBoardChange(it) }
 
     suspend fun resetBoardPosition(id: Long): BoardOrderResult =
         repository.resetBoardPosition(id).also { syncBoardChange(it) }

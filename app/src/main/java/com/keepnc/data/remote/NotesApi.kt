@@ -44,7 +44,8 @@ interface NotesApi {
     @PUT("notes/{id}")
     suspend fun updateNote(
         @Path("id") id: Long,
-        @Body note: NoteUpdateRequest
+        @Body note: NoteUpdateRequest,
+        @Header("If-Match") etag: String? = null
     ): NoteDto
 
     /** Metadata-only update against the latest known content, protected from a concurrent edit. */

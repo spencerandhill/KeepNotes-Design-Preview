@@ -7,7 +7,7 @@ import org.junit.Test
 
 class NoteMetadataEditsTest {
     private val original = NoteEntity(
-        id = 1L, serverId = 101L, title = "Title", content = "Title\n\nMarkdown",
+        id = 1L, serverId = 101L, title = "Title", content = NoteColorMetadata.create("Title\n\nMarkdown", 123000, "android"),
         category = "Category", etag = "tag", modified = 123L, syncStatus = SyncStatus.SYNCED
     )
 
@@ -17,11 +17,11 @@ class NoteMetadataEditsTest {
         val colored = NoteMetadataEdits.withAccent(original, CardAccent.SAGE)!!
         val placed = NoteMetadataEdits.withPlacement(colored, false, placement)!!
         val starred = NoteMetadataEdits.withFavorite(placed, true)
-        val expected = original.copy(
-            content = original.content + "\n\n<!-- ncnotes:color=sage -->\n\n<!-- ncnotes:order=v1:o:1:101,102 -->",
-            favorite = true, syncStatus = SyncStatus.COLOR_ORDER_FAVORITE_DIRTY
-        )
-        assertEquals(expected, starred)
+        val parts = NoteColorMetadata.split(starred.content)
+        assertEquals("Title\n\nMarkdown", parts.body)
+        assertEquals("sage", parts.key)
+        assertEquals(1, NoteColorMetadata.placement(starred.content, false)?.slot)
+        assertEquals(original.copy(content = starred.content, favorite = true, syncStatus = SyncStatus.COLOR_ORDER_FAVORITE_DIRTY), starred)
     }
 
     @Test
@@ -43,7 +43,7 @@ class NoteMetadataEditsTest {
 
     @Test
     fun `invalid Markdown cannot acquire a color or order comment`() {
-        val invalid = original.copy(content = "```\nunfinished")
+        val invalid = original.copy(content = "<!-- ncnotes:metadata v99\n-->\n\nNote")
         assertNull(NoteMetadataEdits.withAccent(invalid, CardAccent.SAGE))
         assertNull(NoteMetadataEdits.withPlacement(invalid, false, BoardPlacement(false, 0, setOf(101L))))
         assertTrue(NoteMetadataEdits.withFavorite(invalid, true).favorite)

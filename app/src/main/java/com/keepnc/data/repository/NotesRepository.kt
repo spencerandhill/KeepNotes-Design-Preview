@@ -11,6 +11,7 @@ import com.keepnc.data.remote.dto.NoteCreateRequest
 import com.keepnc.data.remote.dto.NoteContentUpdateRequest
 import com.keepnc.data.settings.NoteColorMetadata
 import com.keepnc.data.settings.NoteMetadataEdits
+import com.keepnc.data.settings.MetadataTime
 import com.keepnc.data.settings.CardAccent
 import com.keepnc.data.settings.BoardOrdering
 import kotlinx.coroutines.flow.first
@@ -126,12 +127,13 @@ class NotesRepository @Inject constructor(
         category: String,
         favorite: Boolean
     ): Long = withContext(ioDispatcher) {
+        val now = System.currentTimeMillis()
         val entity = NoteEntity(
             title = title,
-            content = content,
+            content = NoteColorMetadata.create(content, now, "android"),
             category = category,
             favorite = favorite,
-            modified = System.currentTimeMillis() / 1000,
+            modified = now / 1000,
             syncStatus = SyncStatus.DIRTY
         )
         noteDao.insert(entity)
@@ -148,13 +150,14 @@ class NotesRepository @Inject constructor(
         favorite: Boolean
     ) = withContext(ioDispatcher) {
         val existing = noteDao.getNoteById(id) ?: return@withContext
+        val now = System.currentTimeMillis()
         noteDao.update(
             existing.copy(
                 title = title,
-                content = NoteColorMetadata.preserveForEdit(existing.content, content),
+                content = NoteColorMetadata.preserveForEdit(existing.content, content, now, MetadataTime.fromSeconds(existing.modified)),
                 category = category,
                 favorite = favorite,
-                modified = System.currentTimeMillis() / 1000,
+                modified = now / 1000,
                 syncStatus = SyncStatus.DIRTY
             )
         )
@@ -198,13 +201,13 @@ class NotesRepository @Inject constructor(
         applyBoardPlan { BoardOrdering.planPosition(it, id, slot) }
 
     /** A drag commits the exact snapshot shown by the UI, or does nothing if it changed. */
-    suspend fun commitBoardPreview(expectedGroup: List<NoteEntity>, id: Long, slot: Int): BoardOrderResult =
+    suspend fun commitBoardPreview(expectedGroup: List<NoteEntity>, id: Long, slot: Int, now: Long = System.currentTimeMillis()): BoardOrderResult =
         applyBoardPlan { notes ->
             val favorite = expectedGroup.firstOrNull { it.id == id }?.favorite
                 ?: return@applyBoardPlan BoardOrdering.MovePlan.Rejected
             val group = BoardOrdering.sort(notes.filter { it.favorite == favorite })
             if (group != expectedGroup) BoardOrdering.MovePlan.Rejected
-            else BoardOrdering.planPosition(group, id, slot)
+            else BoardOrdering.planPosition(group, id, slot, now)
         }
 
     private suspend fun applyBoardPlan(
@@ -215,12 +218,12 @@ class NotesRepository @Inject constructor(
             val plan = when (val result = createPlan(notes)) {
                 BoardOrdering.MovePlan.NeedsSync -> return@withLock BoardOrderResult.NEEDS_SYNC
                 BoardOrdering.MovePlan.Rejected -> return@withLock BoardOrderResult.UNCHANGED
-                is BoardOrdering.MovePlan.Changes -> result.placements
+                is BoardOrdering.MovePlan.Changes -> result
             }
             val changed = mutableListOf<NoteEntity>()
-            for ((id, placement) in plan) {
+            for ((id, placement) in plan.placements) {
                 val local = noteDao.getNoteById(id) ?: return@withLock BoardOrderResult.UNCHANGED
-                val updated = NoteMetadataEdits.withPlacement(local, placement.favorite, placement)
+                val updated = NoteMetadataEdits.withPlacement(local, placement.favorite, placement, id == plan.movedId)
                     ?: return@withLock BoardOrderResult.INVALID_CONTENT
                 if (updated != local) changed.add(updated)
             }
@@ -245,21 +248,18 @@ class NotesRepository @Inject constructor(
     /** Merge only locally changed metadata fields into the full latest remote Markdown. */
     private suspend fun pushMetadataChange(local: NoteEntity) {
         val serverId = local.serverId ?: error("Missing server ID for queued metadata change")
-        val pending = NoteColorMetadata.split(local.content)
         notesApi.getSettings()
         val remote = notesApi.getNote(serverId)
         val etag = remote.etag?.takeIf { it.isNotBlank() } ?: error("Missing ETag")
         val remoteContent = remote.content ?: error("Server omitted note content")
         check(!remote.readonly) { "Cannot update a read-only note" }
-        var updated = remoteContent
-        if (MetadataField.COLOR in local.syncStatus.pendingFields) {
-            updated = NoteColorMetadata.withColorKey(updated, pending.key)
-                ?: error("Cannot safely append the color marker")
-        }
-        if (MetadataField.ORDER in local.syncStatus.pendingFields) {
-            updated = NoteColorMetadata.withOrder(updated, pending.order)
-                ?: error("Cannot safely append the order marker")
-        }
+        val fields = local.syncStatus.pendingFields
+        val updated = NoteColorMetadata.mergeForSync(
+            local.content, remoteContent, MetadataTime.fromSeconds(remote.modified),
+            metadataOnly = true, preferLocalColor = MetadataField.COLOR in fields,
+            remoteCreated = MetadataTime.fromSeconds(remote.created),
+            mergeColor = MetadataField.COLOR in fields, mergeOrder = MetadataField.ORDER in fields
+        ) ?: error("Cannot safely merge the Markdown metadata")
         val favorite = local.favorite.takeIf { MetadataField.FAVORITE in local.syncStatus.pendingFields }
         val result = if (updated == remoteContent && (favorite == null || favorite == remote.favorite)) remote else {
             // Always send the full Markdown, including comments. A metadata/favorite change
@@ -354,12 +354,7 @@ class NotesRepository @Inject constructor(
                     // New note: create on server
                     createOnServer(note)
                 } else {
-                    // Existing note: update on server
-                    val dto = notesApi.updateNote(
-                        note.serverId,
-                        NoteUpdateRequest(note.title, note.content, note.category, note.favorite)
-                    )
-                    reconcilePushedNote(pushedSnapshot = note, dto = dto, wasCreatedOnServer = false)
+                    updateOnServer(note)
                 }
             } catch (e: HttpException) {
                 if (note.syncStatus.metadataDirty) {
@@ -383,9 +378,25 @@ class NotesRepository @Inject constructor(
 
     private suspend fun createOnServer(note: NoteEntity) {
         val dto = notesApi.createNote(
-            NoteCreateRequest(note.title, note.content, note.category, note.favorite)
+            NoteCreateRequest(note.title, note.content, note.category, note.favorite, note.modified.takeIf { it > 0 })
         )
         reconcilePushedNote(pushedSnapshot = note, dto = dto, wasCreatedOnServer = true)
+    }
+
+    /** Preserve metadata from concurrent clients even when sending a full local text edit. */
+    private suspend fun updateOnServer(note: NoteEntity) {
+        val serverId = checkNotNull(note.serverId)
+        val remote = notesApi.getNote(serverId)
+        check(!remote.readonly) { "Cannot update a read-only note" }
+        val etag = remote.etag?.takeIf { it.isNotBlank() } ?: error("Missing ETag")
+        val content = NoteColorMetadata.mergeForSync(
+            note.content, remote.content ?: error("Server omitted note content"),
+            MetadataTime.fromSeconds(remote.modified), metadataOnly = false,
+            remoteCreated = MetadataTime.fromSeconds(remote.created)
+        ) ?: error("Unsupported Markdown metadata")
+        val dto = notesApi.updateNote(serverId,
+            NoteUpdateRequest(note.title, content, note.category, note.favorite, note.modified.takeIf { it > 0 }), etag)
+        reconcilePushedNote(note, dto, false, sentContent = content)
     }
 
     private suspend fun pushPendingDeletes() {
@@ -414,7 +425,7 @@ class NotesRepository @Inject constructor(
 
     private suspend fun refreshLocalNotes() {
         Log.d(tag, "Fetching all notes from server...")
-        val serverNotes = notesApi.getNotes()
+        val serverNotes = migrateServerMetadata(notesApi.getNotes())
         Log.d(tag, "Received ${serverNotes.size} notes from server.")
 
         for (dto in serverNotes) {
@@ -457,6 +468,40 @@ class NotesRepository @Inject constructor(
             noteDao.deleteAllSynced()
         } else {
             noteDao.deleteSyncedNotesNotIn(serverIds)
+        }
+    }
+
+    /**
+     * Upgrade writable notes only from an authoritative full server snapshot. The
+     * ETag protects against simultaneous text/metadata edits, and the native mtime
+     * is preserved. A failed conversion is retried at the next sync.
+     */
+    private suspend fun migrateServerMetadata(serverNotes: List<NoteDto>): List<NoteDto> {
+        val initialized = serverNotes.associate { dto ->
+            dto.id to dto.content?.let { NoteColorMetadata.initialize(it,
+                MetadataTime.fromSeconds(dto.modified), MetadataTime.fromSeconds(dto.created)) }
+        }
+        val board = serverNotes.map { dto ->
+            dto.toEntity().copy(id = dto.id, content = initialized[dto.id] ?: dto.content.orEmpty())
+        }
+        val migrated = BoardOrdering.migrateLegacy(board, System.currentTimeMillis())
+        return serverNotes.map { dto ->
+            val old = dto.content
+            val content = migrated[dto.id] ?: initialized[dto.id]
+            val etag = dto.etag?.takeIf { it.isNotBlank() }
+            val local = noteDao.getNoteByServerId(dto.id)
+            if (dto.readonly || old == null || content == null || content == old || etag == null ||
+                (local != null && local.syncStatus != SyncStatus.SYNCED)) return@map dto
+            try {
+                val saved = notesApi.updateNoteContent(dto.id, etag, NoteContentUpdateRequest(content, dto.modified))
+                check(saved.content == content) { "Server did not retain the metadata block" }
+                saved
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Log.w(tag, "Metadata migration will retry for note ${dto.id}: ${failure.message}")
+                dto
+            }
         }
     }
 
@@ -548,7 +593,8 @@ class NotesRepository @Inject constructor(
     private suspend fun reconcilePushedNote(
         pushedSnapshot: NoteEntity,
         dto: NoteDto,
-        wasCreatedOnServer: Boolean
+        wasCreatedOnServer: Boolean,
+        sentContent: String = pushedSnapshot.content
     ) {
         val latest = noteDao.getNoteById(pushedSnapshot.id)
         if (latest == null) {
@@ -578,7 +624,7 @@ class NotesRepository @Inject constructor(
                 )
                 resyncRequested.set(true)
             }
-            metadataDiffers(pushedSnapshot.content, dto.content.orEmpty()) || pushedSnapshot.favorite != dto.favorite -> {
+            metadataDiffers(sentContent, dto.content.orEmpty()) || pushedSnapshot.favorite != dto.favorite -> {
                 // Keep the full local document queued if the server fails to preserve its markers.
                 noteDao.update(latest.copy(serverId = dto.id, etag = dto.etag, syncStatus = SyncStatus.DIRTY))
                 Log.w(tag, "Markdown metadata or favorite was not preserved by the server")
@@ -589,6 +635,7 @@ class NotesRepository @Inject constructor(
                         serverId = dto.id,
                         etag = dto.etag,
                         modified = dto.modified,
+                        content = dto.content ?: latest.content,
                         syncStatus = SyncStatus.SYNCED
                     )
                 )
@@ -599,7 +646,7 @@ class NotesRepository @Inject constructor(
     private fun metadataDiffers(a: String, b: String): Boolean {
         val x = NoteColorMetadata.split(a)
         val y = NoteColorMetadata.split(b)
-        return x.key != y.key || x.order != y.order
+        return x.key != y.key || x.order != y.order || x.metadata != y.metadata
     }
 
     private fun hasLocalEditsSince(latest: NoteEntity, snapshot: NoteEntity): Boolean =

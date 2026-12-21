@@ -10,6 +10,7 @@ import com.keepnc.data.remote.dto.NoteDto
 import com.keepnc.data.remote.dto.NotesSettingsDto
 import com.keepnc.data.remote.dto.NoteUpdateRequest
 import com.keepnc.data.settings.SettingsStorage
+import com.keepnc.data.settings.NoteColorMetadata
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -79,7 +80,7 @@ class NotesRepositoryTest {
         fakeDao.notes[3L] = NoteEntity(id = 3L, serverId = 200L, title = "Other Note", content = "Body", syncStatus = SyncStatus.SYNCED)
 
         // Server returns the note with serverId 100 and serverId 200
-        fakeApi.remoteNotes.add(NoteDto(id = 100L, title = "Updated Server Title", content = "Body", modified = 100L))
+        fakeApi.remoteNotes.add(NoteDto(id = 100L, title = "Updated Server Title", content = "Body", modified = note.modified ?: 100L))
         fakeApi.remoteNotes.add(NoteDto(id = 200L, title = "Other Note", content = "Body"))
 
         val result = repository.syncWithServer()
@@ -136,20 +137,18 @@ class NotesRepositoryTest {
         )
         val updateGate = CompletableDeferred<Unit>()
         fakeApi.updateNoteGate = updateGate
+        fakeApi.remoteNotes.add(NoteDto(id = 100L, title = "Shopping", content = "- [ ] Milk", etag = "etag-1", modified = 10L))
 
         val syncJob = launch { repository.syncWithServer() }
         runCurrent()
 
         // User checks another item while PUT /notes/100 is still in flight
         repository.updateNote(1L, "Shopping", "- [x] Milk\n- [ ] Bread", "", false)
-        fakeApi.remoteNotes.add(
-            NoteDto(id = 100L, title = "Shopping", content = "- [ ] Milk", etag = "etag-2", modified = 20L)
-        )
         updateGate.complete(Unit)
         syncJob.join()
 
         val local = fakeDao.notes[1L]!!
-        assertEquals("- [x] Milk\n- [ ] Bread", local.content)
+        assertEquals("- [x] Milk\n- [ ] Bread", NoteColorMetadata.split(local.content).body)
         assertEquals(SyncStatus.DIRTY, local.syncStatus)
         assertEquals("etag-2", local.etag)
     }
@@ -259,11 +258,12 @@ class NotesRepositoryTest {
         fakeDao.notes[1L] = NoteEntity(id = 1L, serverId = 101L, title = "Old", content = "Cached old body", etag = "old", syncStatus = SyncStatus.SYNCED)
         fakeApi.remoteNotes.add(NoteDto(id = 101L, title = "Latest", content = "Latest server text", category = "Work", favorite = true, etag = "latest", modified = 10L))
         assertTrue(repository.setCardAccent(1L, com.keepnc.data.settings.CardAccent.SAGE))
-        assertEquals("Cached old body\n\n<!-- ncnotes:color=sage -->", fakeDao.notes[1L]?.content)
+        assertMetadata("Cached old body", "sage", fakeDao.notes[1L]?.content)
         assertEquals(SyncStatus.COLOR_DIRTY, fakeDao.notes[1L]?.syncStatus)
         assertEquals("Latest server text", fakeApi.remoteNotes.single().content)
         assertTrue(repository.syncWithServer().isSuccess)
-        val expected = "Latest server text\n\n<!-- ncnotes:color=sage -->"
+        val expected = fakeApi.remoteNotes.single().content
+        assertMetadata("Latest server text", "sage", expected)
         assertEquals(expected, fakeApi.remoteNotes.single().content)
         assertEquals("Work", fakeApi.remoteNotes.single().category)
         assertTrue(fakeApi.remoteNotes.single().favorite)
@@ -285,10 +285,10 @@ class NotesRepositoryTest {
         assertTrue(repository.syncWithServer().isFailure)
         assertEquals(remote, fakeApi.remoteNotes.single())
         assertEquals(SyncStatus.COLOR_DIRTY, fakeDao.notes[1L]?.syncStatus)
-        assertEquals("Local text\n\n<!-- ncnotes:color=rose -->", fakeDao.notes[1L]?.content)
+        assertMetadata("Local text", "rose", fakeDao.notes[1L]?.content)
         fakeApi.rejectColorUpdate = false
         assertTrue(repository.syncWithServer().isSuccess)
-        assertEquals("Remote version\n\n<!-- ncnotes:color=rose -->", fakeApi.remoteNotes.single().content)
+        assertMetadata("Remote version", "rose", fakeApi.remoteNotes.single().content)
     }
 
     @Test
@@ -297,7 +297,7 @@ class NotesRepositoryTest {
         assertTrue(repository.setCardAccent(1L, com.keepnc.data.settings.CardAccent.SKY))
         assertEquals(SyncStatus.DIRTY, fakeDao.notes[1L]?.syncStatus)
         assertTrue(repository.syncWithServer().isSuccess)
-        assertEquals("Offline draft\n\n<!-- ncnotes:color=sky -->", fakeApi.remoteNotes.single().content)
+        assertMetadata("Offline draft", "sky", fakeApi.remoteNotes.single().content)
         assertEquals(SyncStatus.SYNCED, fakeDao.notes[1L]?.syncStatus)
     }
 
@@ -305,7 +305,7 @@ class NotesRepositoryTest {
     fun `ordinary editor save preserves color metadata`() = runTest(testDispatcher) {
         fakeDao.notes[1L] = NoteEntity(id = 1L, content = "Original\n\n<!-- ncnotes:color=sky -->")
         repository.updateNote(1L, "Note", "Edited", "", false)
-        assertEquals("Edited\n\n<!-- ncnotes:color=sky -->", fakeDao.notes[1L]?.content)
+        assertMetadata("Edited", "sky", fakeDao.notes[1L]?.content)
     }
 
     @Test
@@ -324,12 +324,13 @@ class NotesRepositoryTest {
         val saved = fakeApi.remoteNotes.first { it.id == 101L }
         assertEquals("Remote edit", com.keepnc.data.settings.NoteColorMetadata.split(saved.content!!).body)
         assertEquals("sage", com.keepnc.data.settings.NoteColorMetadata.split(saved.content).key)
-        assertEquals("v1:o:0:101,102", com.keepnc.data.settings.NoteColorMetadata.split(saved.content).order)
+        assertEquals(0, NoteColorMetadata.placement(saved.content, false)?.slot)
         assertEquals(12L, saved.modified)
         assertEquals(BoardOrderResult.SAVED, repository.resetBoardPosition(1L))
         assertTrue(repository.syncWithServer().isSuccess)
         val reset = fakeApi.remoteNotes.first { it.id == 101L }
-        assertEquals("Remote edit\n\n<!-- ncnotes:color=sage -->", reset.content)
+        assertMetadata("Remote edit", "sage", reset.content)
+        assertNull(NoteColorMetadata.placement(reset.content!!, false))
         assertEquals(12L, reset.modified)
     }
 
@@ -350,7 +351,7 @@ class NotesRepositoryTest {
         val parts = com.keepnc.data.settings.NoteColorMetadata.split(fakeApi.remoteNotes.first { it.id == 101L }.content!!)
         assertEquals("Body", parts.body)
         assertEquals("rose", parts.key)
-        assertEquals("v1:o:0:101,102", parts.order)
+        assertEquals(0, parts.metadata?.other?.placement?.slot)
     }
 
     @Test
@@ -367,7 +368,7 @@ class NotesRepositoryTest {
         val updated = listOf(fakeDao.notes[2L]!!, one)
         assertEquals(BoardOrderResult.SAVED, repository.commitBoardPreview(updated, 1L, 0))
         assertEquals(listOf(1L, 2L), com.keepnc.data.settings.BoardOrdering.sort(fakeDao.notes.values.toList()).map { it.id })
-        assertEquals("v1:o:0:101,102", com.keepnc.data.settings.NoteColorMetadata.split(fakeDao.notes[1L]!!.content).order)
+        assertEquals(0, NoteColorMetadata.placement(fakeDao.notes[1L]!!.content, false)?.slot)
     }
 
     @Test
@@ -387,7 +388,8 @@ class NotesRepositoryTest {
         assertTrue(repository.syncWithServer().isSuccess)
         val remote = fakeApi.remoteNotes.single()
         assertTrue(remote.favorite)
-        assertEquals(latest, remote.content)
+        assertMetadata("Edited on browser", "rose", remote.content)
+        assertNotNull(NoteColorMetadata.placement(remote.content!!, false))
         assertEquals(25L, remote.modified)
         assertEquals("Work", remote.category)
         assertEquals(SyncStatus.SYNCED, fakeDao.notes[1L]?.syncStatus)
@@ -395,7 +397,7 @@ class NotesRepositoryTest {
         assertTrue(repository.setNoteFavorite(1L, false))
         assertTrue(repository.syncWithServer().isSuccess)
         assertFalse(fakeApi.remoteNotes.single().favorite)
-        assertEquals(latest, fakeApi.remoteNotes.single().content)
+        assertMetadata("Edited on browser", "rose", fakeApi.remoteNotes.single().content)
         assertEquals(25L, fakeApi.remoteNotes.single().modified)
     }
 
@@ -437,7 +439,7 @@ class NotesRepositoryTest {
         assertEquals(SyncStatus.DIRTY, fakeDao.notes[1L]?.syncStatus)
         assertTrue(repository.syncWithServer().isSuccess)
         assertTrue(fakeApi.remoteNotes.single().favorite)
-        assertEquals("New note", fakeApi.remoteNotes.single().content)
+        assertEquals("New note", NoteColorMetadata.split(fakeApi.remoteNotes.single().content!!).body)
     }
 
     @Test
@@ -468,6 +470,27 @@ class NotesRepositoryTest {
         assertEquals(BoardOrderResult.SAVED, repository.resetBoardPosition(1L))
         assertNull(com.keepnc.data.settings.NoteColorMetadata.placement(fakeDao.notes[1L]!!.content, false))
         assertNotNull(com.keepnc.data.settings.NoteColorMetadata.placement(fakeDao.notes[1L]!!.content, true))
+    }
+
+    private fun assertMetadata(body: String, color: String?, content: String?) {
+        val parts = NoteColorMetadata.split(checkNotNull(content))
+        assertEquals(body, parts.body)
+        assertEquals(color, parts.key)
+        assertNotNull(parts.metadata)
+    }
+
+    @Test
+    fun `sync upgrades known legacy dates without changing native mtime and skips readonly notes`() = runTest(testDispatcher) {
+        fakeApi.remoteNotes.add(NoteDto(id = 99L, content = "Body", created = 10L, modified = 20L, etag = "a"))
+        fakeApi.remoteNotes.add(NoteDto(id = 100L, content = "Shared", modified = 20L, etag = "b", readonly = true))
+        assertTrue(repository.syncWithServer().isSuccess)
+        val migrated = fakeApi.remoteNotes.first { it.id == 99L }
+        val meta = NoteColorMetadata.split(migrated.content!!).metadata!!
+        assertEquals("unknown", meta.createdBy)
+        assertEquals(10000L, meta.createdAt)
+        assertEquals(20000L, meta.modifiedAt)
+        assertEquals(20L, migrated.modified)
+        assertEquals("Shared", fakeApi.remoteNotes.first { it.id == 100L }.content)
     }
 
     private class FakeNoteDao : NoteDao {
@@ -530,13 +553,17 @@ class NotesRepositoryTest {
         override suspend fun getNote(id: Long): NoteDto = remoteNotes.first { it.id == id }
         override suspend fun createNote(note: NoteCreateRequest): NoteDto {
             createNoteGate?.await()
-            val created = NoteDto(id = 999L, title = note.title, content = note.content, category = note.category, favorite = note.favorite, etag = "etag-new", modified = 100L)
+            val created = NoteDto(id = 999L, title = note.title, content = note.content, category = note.category, favorite = note.favorite, etag = "etag-new", modified = note.modified ?: 100L)
             remoteNotes.add(created)
             return created
         }
-        override suspend fun updateNote(id: Long, note: NoteUpdateRequest): NoteDto {
+        override suspend fun updateNote(id: Long, note: NoteUpdateRequest, etag: String?): NoteDto {
             updateNoteGate?.await()
-            return NoteDto(id = id, title = note.title, content = note.content, category = note.category, favorite = note.favorite, etag = "etag-2", modified = 20L)
+            val current = remoteNotes.first { it.id == id }
+            check(current.etag == etag)
+            val updated = current.copy(title = note.title, content = note.content, category = note.category, favorite = note.favorite, etag = "etag-2", modified = note.modified ?: 20L)
+            remoteNotes[remoteNotes.indexOf(current)] = updated
+            return updated
         }
         override suspend fun updateNoteContent(id: Long, etag: String, note: com.keepnc.data.remote.dto.NoteContentUpdateRequest): NoteDto {
             val current = remoteNotes.first { it.id == id }

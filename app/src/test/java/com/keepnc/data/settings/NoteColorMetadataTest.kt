@@ -4,89 +4,88 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NoteColorMetadataTest {
-    @Test fun `metadata round trip retains exact user Markdown`() {
+    private val now = 1797859200000L
+
+    @Test fun `one leading block preserves exact Markdown including line endings`() {
         val text = "# Heading\r\n\r\n- [ ] Milk  \r\n- [x] Bread\r\n"
-        val result = NoteColorMetadata.withAccent(text, CardAccent.SAGE)!!
+        val result = NoteColorMetadata.create(text, now, "android")
+        assertTrue(result.startsWith("<!-- ncnotes:metadata v3\n"))
         assertEquals(text, NoteColorMetadata.split(result).body)
-        assertEquals(CardAccent.SAGE, NoteColorMetadata.accent(result))
         val changed = NoteColorMetadata.withAccent(result, CardAccent.SKY)!!
         assertEquals(text, NoteColorMetadata.split(changed).body)
-        assertEquals(text, NoteColorMetadata.withAccent(changed, CardAccent.DEFAULT))
+        assertEquals(CardAccent.SKY, NoteColorMetadata.accent(changed))
+        assertEquals("android", NoteColorMetadata.split(changed).metadata?.createdBy)
+        assertEquals(now, NoteColorMetadata.creation(changed))
+        assertEquals(text, NoteColorMetadata.split(NoteColorMetadata.withAccent(changed, CardAccent.DEFAULT)!!).body)
     }
 
-    @Test fun `literal marker inside fenced code is ordinary Markdown`() {
+    @Test fun `literal marker in fenced code is ordinary Markdown and header is safe`() {
         val text = "```markdown\n\n<!-- ncnotes:color=sage -->"
         assertEquals(text, NoteColorMetadata.split(text).body)
-        assertNull(NoteColorMetadata.split(text).key)
-        assertNull(NoteColorMetadata.withAccent(text, CardAccent.SKY))
+        val colored = NoteColorMetadata.withAccent(text, CardAccent.SKY)!!
+        assertEquals(text, NoteColorMetadata.split(colored).body)
+        assertEquals(CardAccent.SKY, NoteColorMetadata.accent(colored))
     }
 
-    @Test fun `other comments and unknown values survive normal editing`() {
-        val text = "Text\n\n<!-- unrelated -->\n\n<!-- ncnotes:color=future -->"
-        assertEquals("future", NoteColorMetadata.split(text).key)
-        assertEquals("Text changed\n\n<!-- ncnotes:color=future -->", NoteColorMetadata.preserveForEdit(text, "Text changed"))
-        assertEquals("Text\n\n<!-- unrelated -->", NoteColorMetadata.withAccent(text, CardAccent.DEFAULT))
+    @Test fun `legacy color and order migrate without touching text or inventing origin`() {
+        val text = "Text\n\n<!-- unrelated -->\n\n<!-- ncnotes:color=future -->\n\n<!-- ncnotes:order=v2:o:1:11,12,13.f:0:11,20 -->"
+        val migrated = NoteColorMetadata.initialize(text, now, now - 1000)!!
+        val parts = NoteColorMetadata.split(migrated)
+        assertEquals("Text\n\n<!-- unrelated -->", parts.body)
+        assertEquals("future", parts.key)
+        assertEquals("unknown", parts.metadata?.createdBy)
+        assertEquals(now - 1000, parts.metadata?.createdAt)
+        assertEquals(now, parts.metadata?.modifiedAt)
+        assertNull(parts.metadata?.reorderedAt)
+        assertEquals(1, NoteColorMetadata.placement(migrated, false)?.slot)
+        assertEquals(0, NoteColorMetadata.placement(migrated, true)?.slot)
+        assertEquals(migrated, NoteColorMetadata.initialize(migrated, now, now - 1000))
     }
 
-    @Test fun `color does not replace content or decorate empty notes`() {
-        assertNull(NoteColorMetadata.withAccent("", CardAccent.SAGE))
-        assertNull(NoteColorMetadata.withAccent("   ", CardAccent.SAGE))
-        assertEquals("Text", NoteColorMetadata.withAccent("Text", CardAccent.DEFAULT))
+    @Test fun `known creation in YAML is preserved without deleting YAML`() {
+        val body = "---\ncreated: 2026-01-01T10:00:00Z\n---\n\nText"
+        val parts = NoteColorMetadata.split(NoteColorMetadata.initialize(body, now)!!)
+        assertEquals(body, parts.body)
+        assertEquals(MetadataTime.decode("2026-01-01T10:00:00Z"), parts.metadata?.createdAt)
     }
 
-    @Test fun `color and order are independent invisible markers and survive editing`() {
-        val body = "# Title\n\n- [ ] Task\n"
-        val placement = BoardPlacement(false, 1, setOf(101L,102L,103L))
-        val colored = NoteColorMetadata.withAccent(body, CardAccent.SAGE)!!
-        val both = NoteColorMetadata.withOrder(colored, placement.encode())!!
-        assertEquals(body, NoteColorMetadata.split(both).body)
-        assertEquals(CardAccent.SAGE, NoteColorMetadata.accent(both))
-        assertEquals(placement, NoteColorMetadata.placement(both))
-        val edited = NoteColorMetadata.preserveForEdit(both, "Changed")
-        assertEquals("Changed", NoteColorMetadata.split(edited).body)
-        assertEquals(placement, NoteColorMetadata.placement(edited))
-        assertEquals(CardAccent.SAGE, NoteColorMetadata.accent(edited))
-        val resetOrder = NoteColorMetadata.withOrder(both, null)!!
-        assertEquals(colored, resetOrder)
-        val resetColor = NoteColorMetadata.withAccent(both, CardAccent.DEFAULT)!!
-        assertEquals(placement, NoteColorMetadata.placement(resetColor))
-        assertEquals(body, NoteColorMetadata.withOrder(resetColor, null))
-    }
-
-    @Test fun `order examples inside fenced code remain ordinary content`() {
-        val text = "Example\n\n```\n\n<!-- ncnotes:order=v1:o:0:1,2 -->"
-        assertNull(NoteColorMetadata.placement(text))
-        assertEquals(text, NoteColorMetadata.split(text).body)
-        assertNull(NoteColorMetadata.withOrder(text, "v1:o:1:1,2"))
-    }
-    @Test
-    fun `two section positions coexist inside one hidden comment and reset independently`() {
-        val body = "Note"
-        val other = BoardPlacement(false, 1, setOf(11L, 12L, 13L))
-        val favorite = BoardPlacement(true, 0, setOf(11L, 20L))
-        val colored = NoteColorMetadata.withAccent(body, CardAccent.SAGE)!!
-        val first = NoteColorMetadata.withPlacement(colored, false, other)!!
-        assertEquals(other.encode(), NoteColorMetadata.split(first).order)
+    @Test fun `both independent order records keep their timestamps and reset writes a tombstone`() {
+        val text = NoteColorMetadata.create("Note", now - 1000, "web")
+        val normal = BoardPlacement(false, 1, orderedAt = now)
+        val favorite = BoardPlacement(true, 0, orderedAt = now + 100)
+        val first = NoteColorMetadata.withPlacement(text, false, normal)!!
         val both = NoteColorMetadata.withPlacement(first, true, favorite)!!
-        assertEquals("v2:o:1:11,12,13.f:0:11,20", NoteColorMetadata.split(both).order)
-        assertEquals(body, NoteColorMetadata.split(both).body)
-        assertEquals(CardAccent.SAGE, NoteColorMetadata.accent(both))
-        assertEquals(other, NoteColorMetadata.placement(both, false))
+        assertEquals(normal, NoteColorMetadata.placement(both, false))
         assertEquals(favorite, NoteColorMetadata.placement(both, true))
-        val edited = NoteColorMetadata.preserveForEdit(both, "Edited")
-        assertEquals(other, NoteColorMetadata.placement(edited, false))
-        assertEquals(favorite, NoteColorMetadata.placement(edited, true))
-        val reset = NoteColorMetadata.withPlacement(edited, true, null)!!
-        assertEquals(other.encode(), NoteColorMetadata.split(reset).order)
+        val edited = NoteColorMetadata.preserveForEdit(both, "Edited", now + 200)
+        assertEquals("Edited", NoteColorMetadata.split(edited).body)
+        assertEquals(now + 200, NoteColorMetadata.split(edited).metadata?.modifiedAt)
+        assertEquals(now + 100, NoteColorMetadata.split(edited).metadata?.reorderedAt)
+        val reset = NoteColorMetadata.withPlacement(edited, true, null, now + 300)!!
         assertNull(NoteColorMetadata.placement(reset, true))
-        assertEquals(other, NoteColorMetadata.placement(reset, false))
+        assertEquals(normal, NoteColorMetadata.placement(reset, false))
+        assertEquals(now + 300, NoteColorMetadata.split(reset).metadata?.favorite?.revision)
+        val merged = NoteColorMetadata.mergeForSync(both, reset, null, metadataOnly = true)!!
+        assertNull(NoteColorMetadata.placement(merged, true))
     }
 
-    @Test
-    fun `unknown order versions stay intact rather than being silently replaced`() {
-        val content = NoteColorMetadata.withOrder("Note", "v99:future")!!
-        assertNull(NoteColorMetadata.withPlacement(content, false, BoardPlacement(false, 0, setOf(1L))))
-        assertNull(NoteColorMetadata.withPlacement(content, false, null))
-        assertEquals("v99:future", NoteColorMetadata.split(content).order)
+    @Test fun `new positions and text changes merge independently across devices`() {
+        val baseline = NoteColorMetadata.create("Original", now - 1000, "android")
+        val local = NoteColorMetadata.withPlacement(baseline, false, BoardPlacement(false, 2, orderedAt = now))!!
+        val changed = NoteColorMetadata.preserveForEdit(baseline, "Remote text", now + 10)
+        val remote = NoteColorMetadata.withPlacement(changed, true, BoardPlacement(true, 1, orderedAt = now + 20))!!
+        val merged = NoteColorMetadata.mergeForSync(local, remote, null, metadataOnly = true, mergeColor = false)!!
+        assertEquals("Remote text", NoteColorMetadata.split(merged).body)
+        assertEquals(2, NoteColorMetadata.placement(merged, false)?.slot)
+        assertEquals(1, NoteColorMetadata.placement(merged, true)?.slot)
+    }
+
+    @Test fun `unknown versions are not silently replaced`() {
+        val content = "<!-- ncnotes:metadata v99\nfuture=value\n-->\n\nNote"
+        assertNull(NoteColorMetadata.initialize(content, now))
+        assertNull(NoteColorMetadata.withPlacement(content, false, BoardPlacement(false, 0, orderedAt = now)))
+        val legacy = "Text\n\n<!-- ncnotes:order=v99:future -->"
+        assertNull(NoteColorMetadata.initialize(legacy, now))
+        assertEquals("Edited\n\n<!-- ncnotes:order=v99:future -->", NoteColorMetadata.preserveForEdit(legacy, "Edited"))
     }
 }

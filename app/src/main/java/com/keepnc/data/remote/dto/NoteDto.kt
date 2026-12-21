@@ -25,7 +25,8 @@ data class NoteDto(
     @SerializedName("title") val title: String? = "",
     @SerializedName("category") val category: String? = "",
     @SerializedName("content") val content: String? = "",
-    @SerializedName("favorite") val favorite: Boolean = false
+    @SerializedName("favorite") val favorite: Boolean = false,
+    @SerializedName("created") val created: Long? = null
 )
 
 /**
@@ -36,7 +37,8 @@ data class NoteCreateRequest(
     @SerializedName("title") val title: String = "",
     @SerializedName("content") val content: String = "",
     @SerializedName("category") val category: String = "",
-    @SerializedName("favorite") val favorite: Boolean = false
+    @SerializedName("favorite") val favorite: Boolean = false,
+    @SerializedName("modified") val modified: Long? = null
 )
 
 /**
@@ -47,7 +49,8 @@ data class NoteUpdateRequest(
     @SerializedName("title") val title: String = "",
     @SerializedName("content") val content: String = "",
     @SerializedName("category") val category: String = "",
-    @SerializedName("favorite") val favorite: Boolean = false
+    @SerializedName("favorite") val favorite: Boolean = false,
+    @SerializedName("modified") val modified: Long? = null
 )
 
 /** Metadata changes preserve the server’s existing modification date and omit unrelated fields. */
