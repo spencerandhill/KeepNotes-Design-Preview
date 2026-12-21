@@ -47,8 +47,6 @@ import com.keepnc.ui.editor.checklist.ChecklistItemTouchCallback
 import com.keepnc.ui.editor.checklist.ChecklistParser
 import dagger.hilt.android.AndroidEntryPoint
 import io.noties.markwon.ext.tasklist.TaskListSpan
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -91,12 +89,12 @@ class EditorFragment : Fragment() {
     private var startAsList = false
     private var wasRestoredFromSavedState = false
     private var restoredModeName: String? = null
+    private var restoredSavedTitle: String? = null
     private var restoredSavedContent: String? = null
     private var restoredBaselineContent: String? = null
 
     private lateinit var checklistAdapter: ChecklistAdapter
     private lateinit var checklistTouchHelper: ItemTouchHelper
-    private var checklistAutoSaveJob: Job? = null
 
     /** Prevents the task-list auto-complete TextWatcher from triggering itself recursively. */
     private var isInsertingTaskPrefix = false
@@ -111,6 +109,7 @@ class EditorFragment : Fragment() {
         if (savedInstanceState != null) {
             wasRestoredFromSavedState = true
             restoredModeName = savedInstanceState.getString(KEY_EDITOR_MODE)
+            restoredSavedTitle = savedInstanceState.getString(KEY_SAVED_TITLE)
             restoredSavedContent = savedInstanceState.getString(KEY_SAVED_CONTENT)
             restoredBaselineContent = savedInstanceState.getString(KEY_BASELINE_CONTENT)
             editorMode = restoredModeName
@@ -160,19 +159,12 @@ class EditorFragment : Fragment() {
             }
 
             override fun onPrepareMenu(menu: Menu) {
-                val showSave = if (editorMode != EditorMode.TEXT_PREVIEW && fieldsPopulated) {
-                    val currentTitle = binding.etTitle.text?.toString() ?: ""
-                    val currentContent = getCurrentContent()
-                    viewModel.hasChanges(
-                        currentTitle = currentTitle,
-                        currentContent = currentContent,
-                        currentCategory = viewModel.category.value,
-                        currentFavorite = viewModel.isFavorite.value
-                    )
-                } else {
-                    false
+                val editing = fieldsPopulated && viewModel.uiState.value == EditorUiState.Editing && !isExitingEditor
+                val changed = editing && hasSessionChanges()
+                menu.findItem(R.id.action_undo_editor)?.apply {
+                    isVisible = editorMode != EditorMode.TEXT_PREVIEW || changed
+                    isEnabled = changed
                 }
-                menu.findItem(R.id.action_save)?.isVisible = showSave
                 menu.findItem(R.id.action_card_accent)?.isEnabled =
                     fieldsPopulated && viewModel.uiState.value == EditorUiState.Editing && !isExitingEditor
             }
@@ -186,8 +178,8 @@ class EditorFragment : Fragment() {
                     showNoteAccentPicker(binding.root, viewModel.accent, ::applyNoteAccent)
                     true
                 }
-                R.id.action_save -> {
-                    saveInPlace()
+                R.id.action_undo_editor -> {
+                    undoSessionChanges()
                     true
                 }
                 else -> false
@@ -195,49 +187,48 @@ class EditorFragment : Fragment() {
         }, viewLifecycleOwner, Lifecycle.State.RESUMED)
     }
 
-    /** A color change never saves or discards unsaved editor text. */
+    /** Color is part of the unsaved editor session. Overview color changes remain immediate. */
     private fun applyNoteAccent(accent: CardAccent) {
-        val progress = MaterialAlertDialogBuilder(requireContext())
-            .setMessage(R.string.card_accent_sync_progress)
-            .setCancelable(false)
-            .create()
-        progress.show()
-        viewLifecycleOwner.lifecycleScope.launch {
-            try {
-                if (!viewModel.setAccent(accent) && _binding != null) {
-                    Snackbar.make(binding.root, getString(R.string.card_accent_sync_failed, 1),
-                        Snackbar.LENGTH_LONG).show()
-                }
-            } finally {
-                progress.dismiss()
-            }
-        }
-    }
-
-    /** Saves the note locally and triggers server sync without closing the editor. */
-    private fun saveInPlace() {
-        checklistAutoSaveJob?.cancel()
-        val currentTitle = binding.etTitle.text?.toString() ?: ""
-        val currentContent = if (editorMode == EditorMode.CHECKLIST) {
-            getCurrentContent()
-        } else {
-            val rawContent = binding.etContent.text?.toString() ?: ""
-            val cleaned = cleanEmptyTaskLines(rawContent)
-            if (cleaned != rawContent) {
-                binding.etContent.setText(cleaned)
-                binding.etContent.setSelection(cleaned.length)
-            }
-            cleaned
-        }
-        val currentCategory = viewModel.category.value
-        val currentFavorite = viewModel.isFavorite.value
-
-        if (currentTitle.isBlank() && currentContent.isBlank()) {
+        if (!viewModel.setAccent(accent)) {
+            Snackbar.make(binding.root, getString(R.string.card_accent_sync_failed, 1),
+                Snackbar.LENGTH_LONG).show()
             return
         }
+        persistDraft()
+        requireActivity().invalidateOptionsMenu()
+    }
 
-        viewModel.autoSave(currentTitle, currentContent, currentCategory, currentFavorite)
-        Snackbar.make(binding.root, R.string.editor_note_saved, Snackbar.LENGTH_SHORT).show()
+    private fun hasSessionChanges(): Boolean = viewModel.hasChanges(
+        binding.etTitle.text?.toString().orEmpty(), getCurrentContent(),
+        viewModel.category.value, viewModel.isFavorite.value
+    )
+
+    private fun persistDraft() {
+        if (!fieldsPopulated || isExitingEditor) return
+        viewModel.saveDraft(binding.etTitle.text?.toString().orEmpty(), getCurrentContent(),
+            viewModel.category.value, viewModel.isFavorite.value)
+    }
+
+    /** Undo every change made since opening the note, without leaving the editor. */
+    private fun undoSessionChanges() {
+        if (!fieldsPopulated || isExitingEditor || !hasSessionChanges()) return
+        viewModel.discardDraft()
+        binding.etTitle.setText(viewModel.title.value)
+        binding.etContent.setText(viewModel.content.value)
+        val originalContent = viewModel.content.value
+        val mode = when {
+            ChecklistParser.isPureChecklist(originalContent) || (startAsList && originalContent.isBlank()) -> {
+                populateChecklistFromContent(originalContent, focusFirstIfEmpty = false)
+                EditorMode.CHECKLIST
+            }
+            editorMode == EditorMode.TEXT_PREVIEW -> EditorMode.TEXT_PREVIEW
+            else -> EditorMode.TEXT_EDIT
+        }
+        applyMode(mode)
+        viewModel.syncBaselineContent(getCurrentContent())
+        requireActivity().invalidateOptionsMenu()
+        // Also replaces any earlier, now stale checklist-specific undo Snackbar.
+        Snackbar.make(binding.root, R.string.editor_changes_undone, Snackbar.LENGTH_SHORT).show()
     }
 
     /** Live-update the ActionBar title as the user types in et_title. */
@@ -252,7 +243,7 @@ class EditorFragment : Fragment() {
         // Track edits
         binding.etTitle.addTextChangedListener { editable ->
             updateTitle(editable?.toString())
-            if (fieldsPopulated && editorMode != EditorMode.TEXT_PREVIEW) {
+            if (fieldsPopulated) {
                 requireActivity().invalidateOptionsMenu()
             }
         }
@@ -260,29 +251,22 @@ class EditorFragment : Fragment() {
 
     private fun setupChangeTracking() {
         binding.etContent.addTextChangedListener {
-            if (fieldsPopulated && editorMode != EditorMode.TEXT_PREVIEW) {
+            if (fieldsPopulated) {
                 requireActivity().invalidateOptionsMenu()
             }
         }
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
-                    viewModel.savedSnapshotVersion.collect {
+                    viewModel.category.collect {
                         if (fieldsPopulated) {
                             requireActivity().invalidateOptionsMenu()
                         }
                     }
                 }
                 launch {
-                    viewModel.category.collect {
-                        if (fieldsPopulated && editorMode != EditorMode.TEXT_PREVIEW) {
-                            requireActivity().invalidateOptionsMenu()
-                        }
-                    }
-                }
-                launch {
                     viewModel.isFavorite.collect {
-                        if (fieldsPopulated && editorMode != EditorMode.TEXT_PREVIEW) {
+                        if (fieldsPopulated) {
                             requireActivity().invalidateOptionsMenu()
                         }
                     }
@@ -326,22 +310,7 @@ class EditorFragment : Fragment() {
                 viewModel.hasRestoredDraft.collect { restored ->
                     if (restored) {
                         Snackbar.make(binding.root, R.string.editor_draft_restored, Snackbar.LENGTH_LONG)
-                            .setAction(R.string.action_discard) {
-                                checklistAutoSaveJob?.cancel()
-                                viewModel.discardDraft()
-                                binding.etTitle.setText(viewModel.title.value)
-                                binding.etContent.setText(viewModel.content.value)
-                                when (editorMode) {
-                                    EditorMode.CHECKLIST -> populateChecklistFromContent(
-                                        viewModel.content.value,
-                                        focusFirstIfEmpty = false
-                                    )
-                                    EditorMode.TEXT_PREVIEW -> applyMode(EditorMode.TEXT_PREVIEW)
-                                    EditorMode.TEXT_EDIT -> Unit
-                                }
-                                viewModel.syncBaselineContent(getCurrentContent())
-                                requireActivity().invalidateOptionsMenu()
-                            }
+                            .setAction(R.string.action_discard) { undoSessionChanges() }
                             .show()
                     }
                 }
@@ -453,20 +422,6 @@ class EditorFragment : Fragment() {
     private fun onChecklistContentMutated() {
         if (!fieldsPopulated) return
         requireActivity().invalidateOptionsMenu()
-        if (!settingsStorage.isConfirmSaveOnExit()) {
-            checklistAutoSaveJob?.cancel()
-            checklistAutoSaveJob = viewLifecycleOwner.lifecycleScope.launch {
-                delay(400)
-                val currentTitle = binding.etTitle.text?.toString() ?: ""
-                val currentContent = getCurrentContent()
-                viewModel.autoSave(
-                    currentTitle,
-                    currentContent,
-                    viewModel.category.value,
-                    viewModel.isFavorite.value
-                )
-            }
-        }
     }
 
     private fun populateChecklistFromContent(markdown: String, focusFirstIfEmpty: Boolean) {
@@ -496,7 +451,6 @@ class EditorFragment : Fragment() {
 
     private fun switchChecklistToMarkdown() {
         if (editorMode != EditorMode.CHECKLIST) return
-        checklistAutoSaveJob?.cancel()
         val markdown = ChecklistParser.serialize(
             checklistAdapter.getItems(),
             settingsStorage.isStrikethroughCheckedInMarkdown()
@@ -512,7 +466,6 @@ class EditorFragment : Fragment() {
         if (editorMode == EditorMode.CHECKLIST) {
             val previousItems = checklistAdapter.getItems()
             val plainText = ChecklistParser.convertChecklistToPlainText(previousItems)
-            checklistAutoSaveJob?.cancel()
             binding.etContent.setText(plainText)
             applyMode(EditorMode.TEXT_EDIT)
             if (previousItems.any { it.text.isNotBlank() }) {
@@ -604,17 +557,7 @@ class EditorFragment : Fragment() {
     /** The rendered view remains available through the overflow menu while editing. */
     private fun showMarkdownPreview() {
         if (editorMode != EditorMode.TEXT_EDIT || !fieldsPopulated || isExitingEditor) return
-        val currentTitle = binding.etTitle.text?.toString() ?: ""
-        val currentContent = cleanEmptyTaskLines(binding.etContent.text?.toString() ?: "")
-        val currentCategory = viewModel.category.value
-        val currentFavorite = viewModel.isFavorite.value
-        if (viewModel.hasChanges(currentTitle, currentContent, currentCategory, currentFavorite)) {
-            if (!settingsStorage.isConfirmSaveOnExit()) {
-                viewModel.autoSave(currentTitle, currentContent, currentCategory, currentFavorite)
-            } else {
-                viewModel.saveDraft(currentTitle, currentContent, currentCategory, currentFavorite)
-            }
-        }
+        persistDraft()
         applyMode(EditorMode.TEXT_PREVIEW)
     }
 
@@ -825,15 +768,8 @@ class EditorFragment : Fragment() {
 
         binding.etContent.setText(newContent)
 
-        val currentTitle = binding.etTitle.text?.toString() ?: ""
-        val currentCategory = viewModel.category.value
-        val currentFavorite = viewModel.isFavorite.value
-
-        if (!settingsStorage.isConfirmSaveOnExit()) {
-            viewModel.autoSave(currentTitle, newContent, currentCategory, currentFavorite)
-        } else {
-            viewModel.saveDraft(currentTitle, newContent, currentCategory, currentFavorite)
-        }
+        persistDraft()
+        requireActivity().invalidateOptionsMenu()
 
         val contentToRender = PreviewCursor.body(newContent, binding.etTitle.text?.toString().orEmpty()).markdown
 
@@ -989,6 +925,15 @@ class EditorFragment : Fragment() {
                                 state.message ?: getString(R.string.error_generic)
                             }
                             Snackbar.make(binding.root, text, Snackbar.LENGTH_LONG).show()
+                            if (fieldsPopulated) {
+                                isExitingEditor = false
+                                binding.etTitle.isEnabled = true
+                                binding.etContent.isEnabled = true
+                                binding.fabFavorite.isEnabled = true
+                                binding.fabMore.isEnabled = true
+                                checklistAdapter.setEditingEnabled(true)
+                                viewModel.resumeEditing()
+                            }
                         }
                     }
                 }
@@ -1003,15 +948,9 @@ class EditorFragment : Fragment() {
                     if (state is EditorUiState.Editing && !fieldsPopulated) {
                         fieldsPopulated = true
 
-                        val currentTitle = binding.etTitle.text?.toString()
-                        val currentContent = binding.etContent.text?.toString()
-
-                        if (currentTitle.isNullOrEmpty() && currentContent.isNullOrEmpty()) {
-                            binding.etTitle.setText(viewModel.title.value)
-                            binding.etContent.setText(viewModel.content.value)
-                        }
-
+                        binding.etTitle.setText(restoredSavedTitle ?: viewModel.title.value)
                         val sourceContent = restoredSavedContent ?: viewModel.content.value
+                        binding.etContent.setText(sourceContent)
                         val noteId = arguments?.getLong("note_id", -1L) ?: -1L
                         val targetMode = restoredModeName
                             ?.let { name -> runCatching { EditorMode.valueOf(name) }.getOrNull() }
@@ -1029,6 +968,7 @@ class EditorFragment : Fragment() {
                             )
                         }
                         restoredModeName = null
+                        restoredSavedTitle = null
                         restoredSavedContent = null
 
                         setupTitleInToolbar()
@@ -1074,52 +1014,20 @@ class EditorFragment : Fragment() {
     }
 
     private fun handleExitAttempt() {
-        checklistAutoSaveJob?.cancel()
+        if (isExitingEditor) return
         if (!fieldsPopulated) {
             isExitingEditor = true
             findNavController().popBackStack()
             return
         }
-        val currentTitle = binding.etTitle.text?.toString() ?: ""
-        val currentContent = getCurrentContent()
-        val currentCategory = viewModel.category.value
-        val currentFavorite = viewModel.isFavorite.value
-
-        if (viewModel.hasChanges(currentTitle, currentContent, currentCategory, currentFavorite)) {
-            if (settingsStorage.isConfirmSaveOnExit()) {
-                MaterialAlertDialogBuilder(requireContext())
-                    .setTitle(R.string.save_changes_title)
-                    .setMessage(R.string.save_changes_message)
-                    .setPositiveButton(R.string.action_save) { _, _ ->
-                        isExitingEditor = true
-                        viewModel.saveNote(
-                            titleText = currentTitle,
-                            contentText = currentContent,
-                            categoryText = currentCategory,
-                            favorite = currentFavorite
-                        )
-                    }
-                    .setNegativeButton(R.string.action_discard) { _, _ ->
-                        isExitingEditor = true
-                        viewModel.discardDraft()
-                        findNavController().popBackStack()
-                    }
-                    .setNeutralButton(R.string.cancel, null)
-                    .show()
-            } else {
-                // Auto-save changes without confirmation
-                isExitingEditor = true
-                viewModel.saveNote(
-                    titleText = currentTitle,
-                    contentText = currentContent,
-                    categoryText = currentCategory,
-                    favorite = currentFavorite
-                )
-            }
-        } else {
-            isExitingEditor = true
-            findNavController().popBackStack()
-        }
+        if (viewModel.uiState.value != EditorUiState.Editing) return
+        isExitingEditor = true
+        viewModel.saveNote(
+            titleText = binding.etTitle.text?.toString().orEmpty(),
+            contentText = getCurrentContent(),
+            categoryText = viewModel.category.value,
+            favorite = viewModel.isFavorite.value
+        )
     }
 
     /**
@@ -1143,21 +1051,10 @@ class EditorFragment : Fragment() {
     }
 
     override fun onPause() {
+        // Rotation, switching apps and dialogs do not close the editor session.
+        // Persist a recovery draft, leaving the undo baseline unchanged.
+        persistDraft()
         super.onPause()
-        checklistAutoSaveJob?.cancel()
-        if (isExitingEditor || !fieldsPopulated) return
-        val currentTitle = binding.etTitle.text?.toString() ?: ""
-        val currentContent = getCurrentContent()
-        val currentCategory = viewModel.category.value
-        val currentFavorite = viewModel.isFavorite.value
-
-        if (viewModel.hasChanges(currentTitle, currentContent, currentCategory, currentFavorite)) {
-            if (!settingsStorage.isConfirmSaveOnExit()) {
-                viewModel.autoSave(currentTitle, currentContent, currentCategory, currentFavorite)
-            } else {
-                viewModel.saveDraft(currentTitle, currentContent, currentCategory, currentFavorite)
-            }
-        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -1172,7 +1069,7 @@ class EditorFragment : Fragment() {
 
     override fun onDestroyView() {
         super.onDestroyView()
-        checklistAutoSaveJob?.cancel()
+        fieldsPopulated = false
         _binding = null
     }
 

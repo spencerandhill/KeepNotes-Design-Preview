@@ -38,7 +38,6 @@
     <string name="editor_favorite">Favorito</string>
     <string name="editor_note_not_found">Nota não encontrada</string>
     <string name="editor_draft_restored">Rascunho não guardado restaurado</string>
-    <string name="editor_note_saved">Nota guardada</string>
     <string name="checklist_add_item">Adicionar item</string>
     <string name="checklist_item_hint">Item da lista</string>
     <string name="checklist_checked_header">Concluídos (%1$d)</string>
@@ -70,8 +69,6 @@
     <string name="delete_notes_title">Eliminar notas selecionadas?</string>
     <string name="delete_notes_message">As %1$d notas selecionadas serão eliminadas permanentemente.</string>
 
-    <string name="save_changes_title">Guardar alterações?</string>
-    <string name="save_changes_message">Existem alterações não guardadas nesta nota.</string>
 
     <string name="logout_title">Terminar sessão?</string>
     <string name="logout_message">A sua sessão na conta Nextcloud será encerrada. As notas locais não sincronizadas serão perdidas.</string>
@@ -111,8 +108,6 @@
     <!-- Settings -->
     <string name="settings_title">Definições</string>
     <string name="settings_section_notes">Notas e editor</string>
-    <string name="settings_confirm_save_title">Confirmação ao guardar</string>
-    <string name="settings_confirm_save_desc">Pedir confirmação ao sair do editor. Se desativado, as alterações são guardadas automaticamente.</string>
     <string name="settings_confirm_delete_title">Confirmação ao eliminar</string>
     <string name="settings_confirm_delete_desc">Pedir confirmação antes de eliminar uma nota.</string>
     <string name="settings_move_checked_title">Mover concluídos para o fim</string>
@@ -193,4 +188,7 @@
     <string name="favorite_remove">Remover dos favoritos</string>
     <string name="favorite_undo">Desfazer alteração de favorito</string>
     <string name="favorite_wait">A aplicar alteração de favorito…</string>
+    <string name="action_undo_editor">Desfazer todas as alterações</string>
+    <string name="editor_changes_undone">Alterações desfeitas</string>
+    <string name="editor_save_failed">Não foi possível guardar a nota. O rascunho foi mantido.</string>
 </resources>

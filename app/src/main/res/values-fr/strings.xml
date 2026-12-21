@@ -38,7 +38,6 @@
     <string name="editor_favorite">Favori</string>
     <string name="editor_note_not_found">Note introuvable</string>
     <string name="editor_draft_restored">Brouillon non enregistré restauré</string>
-    <string name="editor_note_saved">Note enregistrée</string>
     <string name="checklist_add_item">Ajouter un élément</string>
     <string name="checklist_item_hint">Élément de liste</string>
     <string name="checklist_checked_header">Terminés (%1$d)</string>
@@ -70,8 +69,6 @@
     <string name="delete_notes_title">Supprimer les notes sélectionnées ?</string>
     <string name="delete_notes_message">Les %1$d notes sélectionnées seront définitivement supprimées.</string>
 
-    <string name="save_changes_title">Enregistrer les modifications ?</string>
-    <string name="save_changes_message">Vous avez des modifications non enregistrées dans cette note.</string>
 
     <string name="logout_title">Se déconnecter ?</string>
     <string name="logout_message">Vous serez déconnecté de votre compte Nextcloud. Les notes locales non synchronisées seront perdues.</string>
@@ -111,8 +108,6 @@
     <!-- Settings -->
     <string name="settings_title">Paramètres</string>
     <string name="settings_section_notes">Notes et éditeur</string>
-    <string name="settings_confirm_save_title">Confirmation d\'enregistrement</string>
-    <string name="settings_confirm_save_desc">Demander confirmation lors de la sortie de l\'éditeur. Si désactivé, les modifications sont enregistrées automatiquement.</string>
     <string name="settings_confirm_delete_title">Confirmation de suppression</string>
     <string name="settings_confirm_delete_desc">Demander confirmation avant de supprimer une note.</string>
     <string name="settings_move_checked_title">Déplacer les éléments cochés en bas</string>
@@ -193,4 +188,7 @@
     <string name="favorite_remove">Retirer des favoris</string>
     <string name="favorite_undo">Annuler le changement de favori</string>
     <string name="favorite_wait">Application du changement de favori…</string>
+    <string name="action_undo_editor">Annuler toutes les modifications</string>
+    <string name="editor_changes_undone">Modifications annulées</string>
+    <string name="editor_save_failed">Impossible d’enregistrer la note. Le brouillon est conservé.</string>
 </resources>

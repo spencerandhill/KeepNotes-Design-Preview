@@ -20,25 +20,9 @@ class SettingsStorageTest {
     }
 
     @Test
-    fun `default values are true for confirm save and confirm delete`() {
-        assertTrue(storage.isConfirmSaveOnExit())
+    fun `confirm delete defaults to true`() {
         assertTrue(storage.isConfirmDeleteNote())
-        assertEquals(true, storage.confirmSaveOnExit.value)
         assertEquals(true, storage.confirmDeleteNote.value)
-    }
-
-    @Test
-    fun `setConfirmSaveOnExit updates preference and stateflow`() {
-        storage.setConfirmSaveOnExit(false)
-
-        assertFalse(storage.isConfirmSaveOnExit())
-        assertEquals(false, storage.confirmSaveOnExit.value)
-        assertFalse(fakePrefs.getBoolean(SettingsStorage.KEY_CONFIRM_SAVE_ON_EXIT, true))
-
-        storage.setConfirmSaveOnExit(true)
-        assertTrue(storage.isConfirmSaveOnExit())
-        assertEquals(true, storage.confirmSaveOnExit.value)
-        assertTrue(fakePrefs.getBoolean(SettingsStorage.KEY_CONFIRM_SAVE_ON_EXIT, false))
     }
 
     @Test

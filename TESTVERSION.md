@@ -132,3 +132,11 @@ order-favorite=auto
 - Nicht manuell platzierte Notizen füllen freie Plätze absteigend nach Erstellungsdatum. Text-, Farb- und Änderungszeit-Updates verändern die Reihenfolge nicht. Neue Notizen werden wie bisher oben eingefügt.
 - Das V1-Feld created-at hat Vorrang, dann ein erhaltenes created-date (nur für den Vergleich: UTC-Tagesbeginn), dann ein bekanntes API-Erstellungsdatum. Unbekannte Daten stehen am Ende, deterministisch nach ID; kein Rückgriff auf modified.
 - Die nichtdestruktive Room-Schemaerweiterung speichert bekannte serverseitige Erstellungsdaten. Aus dem ETag-Index gelernte Daten erfordern keine erneuten Downloads; kein automatisches Umschreiben der Markdown-Dateien.
+
+
+## 0.17 — automatisch speichern und sämtliche Editoränderungen rückgängig machen
+
+- Beim Verlassen einer offenen Notiz (Zurück-Geste oder Toolbar-Pfeil) werden Änderungen lokal gespeichert und anschließend im Hintergrund synchronisiert. Die bisherige Speicherabfrage und ihre Einstellung entfallen.
+- Der Undo-Pfeil ersetzt den Speicherbutton. Er setzt Text, Titel, Kategorie, Favorit, Farbe und Checklisten gemeinsam auf den Stand beim Öffnen zurück. Farben aus der Notizübersicht bleiben sofort speicherbar.
+- Vorschau, Rotation und Wechsel in den Hintergrund bewahren den Entwurf, ohne den Undo-Ausgangspunkt zu verschieben. Ein lokaler Speicherfehler hält den Editor mit seinem Entwurf geöffnet.
+- Reine Farb-/Favoritenänderungen bleiben Metadatenänderungen ohne geänderten Zeitstempel; der bestehende V1-Header und die Sortierpositionen bleiben erhalten.

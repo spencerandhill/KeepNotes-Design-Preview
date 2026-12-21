@@ -169,6 +169,41 @@ class NotesRepository @Inject constructor(
         )
     }
 
+    /** Commit just the fields changed during an editor session, in one local write. */
+    suspend fun saveEditorChanges(
+        id: Long,
+        title: String?,
+        content: String?,
+        category: String?,
+        favorite: Boolean?,
+        accent: CardAccent?
+    ) = withContext(ioDispatcher) {
+        val existing = checkNotNull(noteDao.getNoteById(id)) { "Note no longer exists" }
+        check(existing.syncStatus != SyncStatus.PENDING_DELETE) { "Note is being deleted" }
+        var updated = existing
+        if (title != null || content != null || category != null) {
+            val now = System.currentTimeMillis()
+            val currentBody = NoteColorMetadata.split(existing.content).body
+            val body = content ?: if (title != null && existing.title.isNotBlank() &&
+                currentBody.substringBefore('\n').trim() == existing.title.trim()) {
+                currentBody.substringAfter('\n', missingDelimiterValue = "").trimStart('\r', '\n')
+            } else currentBody
+            updated = existing.copy(
+                title = title ?: existing.title,
+                content = NoteColorMetadata.preserveForEdit(existing.content, body, now,
+                    MetadataTime.fromSeconds(existing.modified), MetadataTime.fromSeconds(existing.created)),
+                category = category ?: existing.category,
+                modified = now / 1000,
+                syncStatus = SyncStatus.DIRTY
+            )
+        }
+        if (accent != null) updated = checkNotNull(NoteMetadataEdits.withAccent(updated, accent)) {
+            "Cannot safely change the note color"
+        }
+        if (favorite != null) updated = NoteMetadataEdits.withFavorite(updated, favorite)
+        if (updated != existing) noteDao.update(updated)
+    }
+
     /**
      * Store the entire Markdown document in Room immediately, including its color marker.
      * A color-only change has its own persistent queue state so a later server sync merges

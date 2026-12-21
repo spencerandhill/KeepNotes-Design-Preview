@@ -38,7 +38,6 @@
     <string name="editor_favorite">Избранное</string>
     <string name="editor_note_not_found">Заметка не найдена</string>
     <string name="editor_draft_restored">Восстановлен несохраненный черновик</string>
-    <string name="editor_note_saved">Заметка сохранена</string>
     <string name="checklist_add_item">Добавить пункт</string>
     <string name="checklist_item_hint">Пункт списка</string>
     <string name="checklist_checked_header">Выполненные (%1$d)</string>
@@ -70,8 +69,6 @@
     <string name="delete_notes_title">Удалить выбранные заметки?</string>
     <string name="delete_notes_message">Выбранные заметки (%1$d) будут удалены навсегда.</string>
 
-    <string name="save_changes_title">Сохранить изменения?</string>
-    <string name="save_changes_message">В этой заметке есть несохранённые изменения.</string>
 
     <string name="logout_title">Выйти из аккаунта?</string>
     <string name="logout_message">Вы выйдете из аккаунта Nextcloud. Несинхронизированные локальные заметки будут удалены.</string>
@@ -111,8 +108,6 @@
     <!-- Settings -->
     <string name="settings_title">Настройки</string>
     <string name="settings_section_notes">Заметки и редактор</string>
-    <string name="settings_confirm_save_title">Подтверждение сохранения</string>
-    <string name="settings_confirm_save_desc">Запрашивать подтверждение при выходе из редактора. Если отключено, изменения сохраняются автоматически.</string>
     <string name="settings_confirm_delete_title">Подтверждение удаления</string>
     <string name="settings_confirm_delete_desc">Запрашивать подтверждение перед удалением заметки.</string>
     <string name="settings_move_checked_title">Перемещать выполненные вниз</string>
@@ -193,4 +188,7 @@
     <string name="favorite_remove">Удалить из избранного</string>
     <string name="favorite_undo">Отменить изменение избранного</string>
     <string name="favorite_wait">Применяется изменение избранного…</string>
+    <string name="action_undo_editor">Отменить все изменения</string>
+    <string name="editor_changes_undone">Изменения отменены</string>
+    <string name="editor_save_failed">Не удалось сохранить заметку. Черновик сохранён.</string>
 </resources>

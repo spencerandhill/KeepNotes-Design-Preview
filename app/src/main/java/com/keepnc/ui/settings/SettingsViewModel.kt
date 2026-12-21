@@ -23,7 +23,6 @@ class SettingsViewModel @Inject constructor(
     private val tokenStorage: TokenStorage
 ) : ViewModel() {
 
-    val confirmSaveOnExit: StateFlow<Boolean> = settingsStorage.confirmSaveOnExit
     val confirmDeleteNote: StateFlow<Boolean> = settingsStorage.confirmDeleteNote
     val moveCheckedToBottom: StateFlow<Boolean> = settingsStorage.moveCheckedToBottom
     val strikethroughCheckedInMarkdown: StateFlow<Boolean> =
@@ -40,10 +39,6 @@ class SettingsViewModel @Inject constructor(
 
     val appVersion: String
         get() = BuildConfig.VERSION_NAME
-
-    fun setConfirmSaveOnExit(enabled: Boolean) {
-        settingsStorage.setConfirmSaveOnExit(enabled)
-    }
 
     fun setConfirmDeleteNote(enabled: Boolean) {
         settingsStorage.setConfirmDeleteNote(enabled)

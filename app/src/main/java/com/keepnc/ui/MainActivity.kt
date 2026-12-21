@@ -315,6 +315,10 @@ class MainActivity : AppCompatActivity() {
         val navHostFragment =
             supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as? NavHostFragment
         val navController = navHostFragment?.navController ?: return super.onSupportNavigateUp()
+        if (navController.currentDestination?.id == R.id.editorFragment) {
+            onBackPressedDispatcher.onBackPressed()
+            return true
+        }
         // NavigationUI.navigateUp handles BOTH cases:
         //   - top-level destination + drawer → opens the drawer
         //   - nested destination            → pops the back stack (goes back)

@@ -38,7 +38,6 @@
     <string name="editor_favorite">Favorit</string>
     <string name="editor_note_not_found">Notiz nicht gefunden</string>
     <string name="editor_draft_restored">Ungespeicherter Entwurf wiederhergestellt</string>
-    <string name="editor_note_saved">Notiz gespeichert</string>
     <string name="checklist_add_item">Eintrag hinzufügen</string>
     <string name="checklist_item_hint">Listeneintrag</string>
     <string name="checklist_checked_header">Erledigt (%1$d)</string>
@@ -70,8 +69,6 @@
     <string name="delete_notes_title">Ausgewählte Notizen löschen?</string>
     <string name="delete_notes_message">%1$d ausgewählte Notizen werden dauerhaft gelöscht.</string>
 
-    <string name="save_changes_title">Änderungen speichern?</string>
-    <string name="save_changes_message">Du hast ungespeicherte Änderungen in dieser Notiz.</string>
 
     <string name="logout_title">Abmelden?</string>
     <string name="logout_message">Du wirst von deinem Nextcloud-Konto abgemeldet. Lokale, nicht synchronisierte Notizen gehen verloren.</string>
@@ -111,8 +108,6 @@
     <!-- Settings -->
     <string name="settings_title">Einstellungen</string>
     <string name="settings_section_notes">Notizen &amp; Editor</string>
-    <string name="settings_confirm_save_title">Speichern bestätigen</string>
-    <string name="settings_confirm_save_desc">Beim Verlassen des Editors nach dem Speichern fragen. Wenn deaktiviert, werden Änderungen automatisch gespeichert.</string>
     <string name="settings_confirm_delete_title">Löschen bestätigen</string>
     <string name="settings_confirm_delete_desc">Vor dem Löschen einer Notiz um Bestätigung bitten.</string>
     <string name="settings_move_checked_title">Erledigte nach unten verschieben</string>
@@ -193,4 +188,7 @@
     <string name="favorite_remove">Aus Favoriten entfernen</string>
     <string name="favorite_undo">Favoritenänderung rückgängig machen</string>
     <string name="favorite_wait">Favoritenänderung wird übernommen…</string>
+    <string name="action_undo_editor">Alle Änderungen rückgängig machen</string>
+    <string name="editor_changes_undone">Änderungen rückgängig gemacht</string>
+    <string name="editor_save_failed">Notiz konnte nicht gespeichert werden. Dein Entwurf bleibt erhalten.</string>
 </resources>

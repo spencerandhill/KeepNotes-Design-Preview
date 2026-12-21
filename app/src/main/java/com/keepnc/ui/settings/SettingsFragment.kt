@@ -51,10 +51,6 @@ class SettingsFragment : Fragment() {
     }
 
     private fun setupClickListeners() {
-        binding.rowConfirmSave.setOnClickListener {
-            viewModel.setConfirmSaveOnExit(!binding.switchConfirmSave.isChecked)
-        }
-
         binding.rowConfirmDelete.setOnClickListener {
             viewModel.setConfirmDeleteNote(!binding.switchConfirmDelete.isChecked)
         }
@@ -215,11 +211,6 @@ class SettingsFragment : Fragment() {
     private fun observePreferences() {
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                launch {
-                    viewModel.confirmSaveOnExit.collect { isChecked ->
-                        binding.switchConfirmSave.isChecked = isChecked
-                    }
-                }
                 launch {
                     viewModel.confirmDeleteNote.collect { isChecked ->
                         binding.switchConfirmDelete.isChecked = isChecked

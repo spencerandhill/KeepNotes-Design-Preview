@@ -38,7 +38,6 @@
     <string name="editor_favorite">Favorite</string>
     <string name="editor_note_not_found">Note not found</string>
     <string name="editor_draft_restored">Restored unsaved draft</string>
-    <string name="editor_note_saved">Note saved</string>
     <string name="checklist_add_item">Add item</string>
     <string name="checklist_item_hint">List item</string>
     <string name="checklist_checked_header">Checked items (%1$d)</string>
@@ -70,8 +69,6 @@
     <string name="delete_notes_title">Delete selected notes?</string>
     <string name="delete_notes_message">%1$d selected notes will be deleted permanently.</string>
 
-    <string name="save_changes_title">Save changes?</string>
-    <string name="save_changes_message">You have unsaved changes in this note.</string>
 
     <string name="logout_title">Logout?</string>
     <string name="logout_message">You will be logged out of your Nextcloud account. Local unsynced notes will be lost.</string>
@@ -111,8 +108,6 @@
     <!-- Settings -->
     <string name="settings_title">Settings</string>
     <string name="settings_section_notes">Notes &amp; Editor</string>
-    <string name="settings_confirm_save_title">Save confirmation</string>
-    <string name="settings_confirm_save_desc">Ask to save changes when exiting the editor. If disabled, changes are saved automatically.</string>
     <string name="settings_confirm_delete_title">Delete confirmation</string>
     <string name="settings_confirm_delete_desc">Ask for confirmation before deleting a note.</string>
     <string name="settings_move_checked_title">Move checked items to bottom</string>
@@ -193,4 +188,7 @@
     <string name="favorite_remove">Remove from favorites</string>
     <string name="favorite_undo">Undo favorite change</string>
     <string name="favorite_wait">Applying favorite change…</string>
+    <string name="action_undo_editor">Undo all changes</string>
+    <string name="editor_changes_undone">Changes undone</string>
+    <string name="editor_save_failed">Could not save the note. Your draft is retained.</string>
 </resources>
