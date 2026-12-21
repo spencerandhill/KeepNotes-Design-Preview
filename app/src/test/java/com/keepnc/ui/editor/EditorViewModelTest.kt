@@ -689,7 +689,7 @@ class EditorViewModelTest {
 
     @Test
     fun `save failure retains draft and allows retry or undo`() = runTest(testDispatcher) {
-        val note = NoteEntity(id = 4L, title = "Original", content = "Original", syncStatus = SyncStatus.SYNCED)
+        val note = NoteEntity(id = 4L, title = "Original title", content = "Original body", syncStatus = SyncStatus.SYNCED)
         fakeDao.notes[note.id] = note
         viewModel.loadNote(note.id)
         advanceUntilIdle()
@@ -702,7 +702,7 @@ class EditorViewModelTest {
         viewModel.resumeEditing()
         viewModel.discardDraft()
         assertFalse(fakeDraftStorage.hasDraft(note.id))
-        assertEquals("Original", viewModel.content.value)
+        assertEquals("Original body", viewModel.content.value)
         assertEquals(EditorUiState.Editing, viewModel.uiState.value)
     }
 
