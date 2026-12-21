@@ -13,7 +13,7 @@ class NoteMetadataEditsTest {
 
     @Test
     fun `combined changes preserve the document date and unrelated fields`() {
-        val placement = BoardPlacement(false, 1, setOf(101L, 102L))
+        val placement = BoardPlacement(false, 1, 124000L)
         val colored = NoteMetadataEdits.withAccent(original, CardAccent.SAGE)!!
         val placed = NoteMetadataEdits.withPlacement(colored, false, placement)!!
         val starred = NoteMetadataEdits.withFavorite(placed, true)
@@ -45,7 +45,7 @@ class NoteMetadataEditsTest {
     fun `invalid Markdown cannot acquire a color or order comment`() {
         val invalid = original.copy(content = "<!-- ncnotes:metadata v99\n-->\n\nNote")
         assertNull(NoteMetadataEdits.withAccent(invalid, CardAccent.SAGE))
-        assertNull(NoteMetadataEdits.withPlacement(invalid, false, BoardPlacement(false, 0, setOf(101L))))
+        assertNull(NoteMetadataEdits.withPlacement(invalid, false, BoardPlacement(false, 0, 124000L)))
         assertTrue(NoteMetadataEdits.withFavorite(invalid, true).favorite)
     }
 }

@@ -3,6 +3,7 @@ package com.keepnc.ui.notes
 import com.keepnc.data.local.NoteEntity
 import com.keepnc.data.local.SyncStatus
 import com.keepnc.data.settings.BoardOrdering
+import com.keepnc.data.settings.BoardPlacement
 import com.keepnc.data.settings.NoteColorMetadata
 import org.junit.Assert.*
 import org.junit.Test
@@ -36,7 +37,7 @@ class BoardDragSessionTest {
     @Test
     fun `fixed slots remain fixed and preview shows the resolved free slot`() {
         val notes = board().map {
-            if (it.id == 3L) it.copy(content = NoteColorMetadata.withOrder(it.content, "v1:o:1:101,102,103,104")!!)
+            if (it.id == 3L) it.copy(content = NoteColorMetadata.withPlacement(it.content, false, BoardPlacement(false, 1, 1000L))!!)
             else it
         }
         val drag = BoardDragSession(notes, BoardDragCard(1, false))
@@ -64,7 +65,7 @@ class BoardDragSessionTest {
     @Test
     fun `reordering in favorites retains the dormant normal position`() {
         val previous = board().map {
-            if (it.id == 1L) it.copy(content = NoteColorMetadata.withOrder(it.content, "v1:o:1:101,102,103,104")!!, favorite = true)
+            if (it.id == 1L) it.copy(content = NoteColorMetadata.withPlacement(it.content, false, BoardPlacement(false, 1, 1000L))!!, favorite = true)
             else it
         }.let(BoardOrdering::sort)
         val drag = BoardDragSession(previous, BoardDragCard(1, true))

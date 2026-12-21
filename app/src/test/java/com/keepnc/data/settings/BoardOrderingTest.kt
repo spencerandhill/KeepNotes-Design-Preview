@@ -48,7 +48,7 @@ class BoardOrderingTest {
         val next = apply(moved, BoardOrdering.planDrop(moved, 7, 2, false))
         assertEquals(listOf(7L,1L,2L,6L), ids(next))
         assertEquals(BoardOrdering.MovePlan.Rejected, BoardOrdering.planDrop(next, 6, 1, false))
-        val reset = next.map { if (it.id == 1L) it.copy(content = NoteColorMetadata.withOrder(it.content, null)!!) else it }
+        val reset = next.map { if (it.id == 1L) it.copy(content = NoteColorMetadata.withPlacement(it.content, false, null)!!) else it }
         assertEquals(listOf(7L,2L,6L,1L), ids(reset))
     }
 
@@ -95,17 +95,5 @@ class BoardOrderingTest {
         val notes = listOf(note(1,10), note(2,10))
         assertEquals(listOf(2L,1L), ids(notes))
         assertTrue(BoardOrdering.planPosition(notes + note(3,15).copy(serverId = null), 1, 0) is BoardOrdering.MovePlan.Changes)
-    }
-    @Test
-    fun `legacy migration preserves current slots and removes membership snapshots`() {
-        val notes = listOf(note(1, 10), note(2, 20), note(3, 30))
-            .map { if (it.id == 1L) it.copy(content = "Note 1\n\n<!-- ncnotes:order=v1:o:0:101,102 -->") else it }
-        val converted = BoardOrdering.migrateLegacy(notes, 1000)
-        val migrated = notes.map { it.copy(content = converted[it.id] ?: it.content) }
-        assertEquals(ids(notes), ids(migrated))
-        val placement = BoardOrdering.activePlacement(migrated.first())!!
-        assertTrue(placement.knownIds.isEmpty())
-        assertNotNull(placement.orderedAt)
-        assertNull(NoteColorMetadata.split(migrated.first().content).metadata?.reorderedAt)
     }
 }

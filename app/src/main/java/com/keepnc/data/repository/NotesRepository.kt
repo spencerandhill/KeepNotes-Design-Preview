@@ -377,10 +377,11 @@ class NotesRepository @Inject constructor(
     }
 
     private suspend fun createOnServer(note: NoteEntity) {
+        val content = NoteColorMetadata.renameV3(note.content) ?: note.content
         val dto = notesApi.createNote(
-            NoteCreateRequest(note.title, note.content, note.category, note.favorite, note.modified.takeIf { it > 0 })
+            NoteCreateRequest(note.title, content, note.category, note.favorite, note.modified.takeIf { it > 0 })
         )
-        reconcilePushedNote(pushedSnapshot = note, dto = dto, wasCreatedOnServer = true)
+        reconcilePushedNote(pushedSnapshot = note, dto = dto, wasCreatedOnServer = true, sentContent = content)
     }
 
     /** Preserve metadata from concurrent clients even when sending a full local text edit. */
@@ -425,7 +426,7 @@ class NotesRepository @Inject constructor(
 
     private suspend fun refreshLocalNotes() {
         Log.d(tag, "Fetching all notes from server...")
-        val serverNotes = migrateServerMetadata(notesApi.getNotes())
+        val serverNotes = renameV3Headers(notesApi.getNotes())
         Log.d(tag, "Received ${serverNotes.size} notes from server.")
 
         for (dto in serverNotes) {
@@ -471,39 +472,25 @@ class NotesRepository @Inject constructor(
         }
     }
 
-    /**
-     * Upgrade writable notes only from an authoritative full server snapshot. The
-     * ETag protects against simultaneous text/metadata edits, and the native mtime
-     * is preserved. A failed conversion is retried at the next sync.
-     */
-    private suspend fun migrateServerMetadata(serverNotes: List<NoteDto>): List<NoteDto> {
-        val initialized = serverNotes.associate { dto ->
-            dto.id to dto.content?.let { NoteColorMetadata.initialize(it,
-                MetadataTime.fromSeconds(dto.modified), MetadataTime.fromSeconds(dto.created)) }
-        }
-        val board = serverNotes.map { dto ->
-            dto.toEntity().copy(id = dto.id, content = initialized[dto.id] ?: dto.content.orEmpty())
-        }
-        val migrated = BoardOrdering.migrateLegacy(board, System.currentTimeMillis())
-        return serverNotes.map { dto ->
-            val old = dto.content
-            val content = migrated[dto.id] ?: initialized[dto.id]
-            val etag = dto.etag?.takeIf { it.isNotBlank() }
+    /** Temporary v3 -> v1 header-only rename; remove after all devices are updated. */
+    private suspend fun renameV3Headers(serverNotes: List<NoteDto>): List<NoteDto> =
+        serverNotes.map { dto ->
+            val content = dto.content?.let(NoteColorMetadata::renameV3) ?: return@map dto
+            val etag = dto.etag?.takeIf { it.isNotBlank() } ?: return@map dto
+            if (dto.readonly) return@map dto
             val local = noteDao.getNoteByServerId(dto.id)
-            if (dto.readonly || old == null || content == null || content == old || etag == null ||
-                (local != null && local.syncStatus != SyncStatus.SYNCED)) return@map dto
+            if (local != null && local.syncStatus != SyncStatus.SYNCED) return@map dto
             try {
                 val saved = notesApi.updateNoteContent(dto.id, etag, NoteContentUpdateRequest(content, dto.modified))
-                check(saved.content == content) { "Server did not retain the metadata block" }
+                check(saved.content == content) { "Server did not retain the renamed header" }
                 saved
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                Log.w(tag, "Metadata migration will retry for note ${dto.id}: ${failure.message}")
+                Log.w(tag, "Header rename will retry for note ${dto.id}: ${failure.message}")
                 dto
             }
         }
-    }
 
     private suspend fun refreshNotesPath() {
         runCatching {
@@ -646,7 +633,7 @@ class NotesRepository @Inject constructor(
     private fun metadataDiffers(a: String, b: String): Boolean {
         val x = NoteColorMetadata.split(a)
         val y = NoteColorMetadata.split(b)
-        return x.key != y.key || x.order != y.order || x.metadata != y.metadata
+        return x.metadata != y.metadata || x.unsupported != y.unsupported
     }
 
     private fun hasLocalEditsSince(latest: NoteEntity, snapshot: NoteEntity): Boolean =

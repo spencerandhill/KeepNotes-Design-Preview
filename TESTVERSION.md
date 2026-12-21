@@ -98,3 +98,12 @@ order-favorite=auto
 - Alte v1/v2-Kommentare werden gelesen und aus den auf dem vollständigen Board aufgelösten Positionen migriert. Bei nur teilweise synchronisierten oder schreibgeschützten Altbeständen können mehrere Läufe erforderlich sein. Keine künstliche Erstellungs- oder Umsortierzeit für Altdaten. Unbekannte Formatversionen werden nicht automatisch überschrieben.
 - Die Synchronisation übernimmt unabhängige Felder/Abschnitte, bei gleichzeitiger Änderung desselben Abschnitts entscheidet die jüngere Zeit, bei Gleichstand deterministisch der gespeicherte Wert. ETag-Schutz bei Updates. Inhaltliche Änderungen verwenden weiterhin die lokale Textversion; gleichzeitige Änderungen desselben Textkörpers sind kein allgemeiner Text-Merge. Zeitabweichungen zwischen offline arbeitenden Geräten können die zeitbasierte Reihenfolge beeinflussen.
 - Migration erfolgt bei Synchronisation über vollständigen Markdown-Inhalt mit If-Match und unverändertem Nextcloud-Änderungsdatum. Bei Fehlern wird der alte Stand behalten und beim nächsten Sync erneut versucht. Vor dem Test mit realen Daten ein Backup erstellen. Ältere Clients erklären den neuen Kommentar nicht; normale Markdown-Renderer blenden ihn aus, manche externe Rich-Text-Editoren entfernen HTML-Kommentare.
+
+
+## 0.12 — endgültiges Markdown-Format v1
+
+- Das bisherige führende v3-Format heißt ab sofort v1; Felder, Bedeutung und Daten bleiben unverändert.
+- Beim Sync werden gültige führende v3-Header vorübergehend mit If-Match umbenannt; exakt nur die Versionszahl, ohne Text, Farbe, Positionen, Zeitstempel oder Datei-Änderungsdatum zu verändern. Schreibgeschützte und gleichzeitig geänderte Dateien bleiben unverändert und werden gegebenenfalls beim nächsten Sync erneut versucht.
+- Die alte Bestandsmigration, YAML-Datumserkennung und ID-Snapshots wurden entfernt. Dateien ohne Header bleiben beim reinen Lesen und Synchronisieren unverändert; App-Erstellung und tatsächliche Text-/Farb-/Positionsänderungen schreiben v1. Frühere Endkommentare gelten als normaler Markdown-Inhalt. Bereits vorhandene zusätzliche Felder wie created-date bleiben bei Bearbeitung erhalten.
+- Wenn alle Geräte aktualisiert und synchronisiert wurden, kann die eng begrenzte v3-Umbenennung samt Lesealias wieder entfernt werden.
+- Die Textkonfliktstrategie bleibt unverändert. Ein Three-Way-Merge wird getrennt geplant.

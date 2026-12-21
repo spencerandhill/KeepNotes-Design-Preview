@@ -15,8 +15,7 @@ internal object MetadataTime {
 /** A reset is a timestamped tombstone so a concurrent stale placement cannot resurrect it. */
 internal data class SectionOrder(val placement: BoardPlacement? = null, val revision: Long? = null) {
     fun encode(): String = when {
-        placement?.orderedAt != null -> "${placement.slot}@${MetadataTime.encode(placement.orderedAt)}"
-        placement != null -> "legacy:${placement.encode()}"
+        placement != null -> "${placement.slot}@${MetadataTime.encode(placement.orderedAt)}"
         revision != null -> "auto@${MetadataTime.encode(revision)}"
         else -> "auto"
     }
@@ -28,8 +27,6 @@ internal data class SectionOrder(val placement: BoardPlacement? = null, val revi
             comparison > 0 -> this
             comparison < 0 -> other
             this == other -> this
-            revision == null && placement == null -> other
-            other.revision == null && other.placement == null -> this
             encode() >= other.encode() -> this
             else -> other
         }
@@ -38,10 +35,6 @@ internal data class SectionOrder(val placement: BoardPlacement? = null, val revi
     companion object {
         fun decode(raw: String, favorite: Boolean): SectionOrder? {
             if (raw == "auto") return SectionOrder()
-            if (raw.startsWith("legacy:")) {
-                val placement = BoardPlacement.decode(raw.removePrefix("legacy:")) ?: return null
-                return if (placement.favorite == favorite) SectionOrder(placement) else null
-            }
             val fields = raw.split('@', limit = 2)
             if (fields.size != 2) return null
             val time = MetadataTime.decode(fields[1]) ?: return null

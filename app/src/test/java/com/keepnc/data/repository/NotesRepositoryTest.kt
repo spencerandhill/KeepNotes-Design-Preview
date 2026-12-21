@@ -303,7 +303,7 @@ class NotesRepositoryTest {
 
     @Test
     fun `ordinary editor save preserves color metadata`() = runTest(testDispatcher) {
-        fakeDao.notes[1L] = NoteEntity(id = 1L, content = "Original\n\n<!-- ncnotes:color=sky -->")
+        fakeDao.notes[1L] = NoteEntity(id = 1L, content = NoteColorMetadata.withAccent("Original", com.keepnc.data.settings.CardAccent.SKY)!!)
         repository.updateNote(1L, "Note", "Edited", "", false)
         assertMetadata("Edited", "sky", fakeDao.notes[1L]?.content)
     }
@@ -314,7 +314,7 @@ class NotesRepositoryTest {
         val other = NoteEntity(id = 2L, serverId = 102L, content = "Other", modified = 20L, syncStatus = SyncStatus.SYNCED)
         fakeDao.notes[1L] = old
         fakeDao.notes[2L] = other
-        fakeApi.remoteNotes.add(NoteDto(id = 101L, content = "Remote edit\n\n<!-- ncnotes:color=sage -->", modified = 12L, etag = "a"))
+        fakeApi.remoteNotes.add(NoteDto(id = 101L, content = NoteColorMetadata.withAccent("Remote edit", com.keepnc.data.settings.CardAccent.SAGE)!!, modified = 12L, etag = "a"))
         fakeApi.remoteNotes.add(NoteDto(id = 102L, content = "Other", modified = 20L, etag = "b"))
         assertEquals(BoardOrderResult.SAVED, repository.setBoardPosition(1L, 0))
         assertEquals(SyncStatus.ORDER_DIRTY, fakeDao.notes[1L]?.syncStatus)
@@ -373,8 +373,11 @@ class NotesRepositoryTest {
 
     @Test
     fun `favorite queues offline and merges native flag with entire latest Markdown without changing date`() = runTest(testDispatcher) {
-        val cached = "Cached body\n\n<!-- ncnotes:color=sage -->"
-        val latest = "Edited on browser\n\n<!-- ncnotes:color=rose -->\n\n<!-- ncnotes:order=v1:o:0:101 -->"
+        val cached = NoteColorMetadata.withAccent("Cached body", com.keepnc.data.settings.CardAccent.SAGE)!!
+        val latest = NoteColorMetadata.withPlacement(
+            NoteColorMetadata.withAccent("Edited on browser", com.keepnc.data.settings.CardAccent.ROSE)!!,
+            false, com.keepnc.data.settings.BoardPlacement(false, 0, 20000L)
+        )!!
         fakeDao.notes[1L] = NoteEntity(id = 1L, serverId = 101L, content = cached, modified = 10L,
             etag = "old", syncStatus = SyncStatus.SYNCED)
         fakeApi.remoteNotes.add(NoteDto(id = 101L, content = latest, category = "Work", modified = 25L, etag = "new"))
@@ -480,28 +483,35 @@ class NotesRepositoryTest {
     }
 
     @Test
-    fun `sync upgrades known legacy dates without changing native mtime and skips readonly notes`() = runTest(testDispatcher) {
-        fakeApi.remoteNotes.add(NoteDto(id = 99L, content = "Body", created = 10L, modified = 20L, etag = "a"))
-        fakeApi.remoteNotes.add(NoteDto(id = 100L, content = "Shared", modified = 20L, etag = "b", readonly = true))
+    fun `sync renames only valid v3 headers with conditional writes and leaves raw notes alone`() = runTest(testDispatcher) {
+        val current = NoteColorMetadata.create("Body\r\n", 10000L, "web")
+        val v3 = current.replaceFirst("metadata v1", "metadata v3")
+        fakeApi.remoteNotes.add(NoteDto(id = 99L, content = v3, modified = 20L, etag = "a"))
+        fakeApi.remoteNotes.add(NoteDto(id = 100L, content = v3, modified = 20L, etag = "b", readonly = true))
+        fakeApi.remoteNotes.add(NoteDto(id = 101L, content = "Unmanaged", modified = 20L, etag = "c", created = 10L))
+        fakeApi.remoteNotes.add(NoteDto(id = 102L, content = current, modified = 20L, etag = "d"))
         assertTrue(repository.syncWithServer().isSuccess)
-        val migrated = fakeApi.remoteNotes.first { it.id == 99L }
-        val meta = NoteColorMetadata.split(migrated.content!!).metadata!!
-        assertEquals("unknown", meta.createdBy)
-        assertEquals(10000L, meta.createdAt)
-        assertEquals(20000L, meta.modifiedAt)
-        assertEquals(20L, migrated.modified)
-        assertEquals("Shared", fakeApi.remoteNotes.first { it.id == 100L }.content)
+        assertEquals(current, fakeApi.remoteNotes.first { it.id == 99L }.content)
+        assertEquals(20L, fakeApi.remoteNotes.first { it.id == 99L }.modified)
+        assertEquals(v3, fakeApi.remoteNotes.first { it.id == 100L }.content)
+        assertEquals("Unmanaged", fakeApi.remoteNotes.first { it.id == 101L }.content)
+        assertEquals("d", fakeApi.remoteNotes.first { it.id == 102L }.etag)
+        assertTrue(repository.syncWithServer().isSuccess)
+        assertEquals(current, fakeApi.remoteNotes.first { it.id == 99L }.content)
+        assertEquals("c", fakeApi.remoteNotes.first { it.id == 101L }.etag)
     }
 
     @Test
-    fun `migration preserves a known calendar date without inventing time of day`() {
-        val old = "---\ncreated: 2020-03-19\n---\nOld text"
-        val migrated = NoteColorMetadata.initialize(old, 20000L, 10000L)!!
-        val parts = NoteColorMetadata.split(migrated)
-        assertEquals(old, parts.body)
-        assertEquals("2020-03-19", parts.metadata!!.extra["created-date"])
-        assertNull(parts.metadata!!.createdAt)
-        assertEquals(20000L, parts.metadata!!.modifiedAt)
+    fun `failed header rename is retried and does not lose text`() = runTest(testDispatcher) {
+        val current = NoteColorMetadata.create("Body", 10000L, "web")
+        val v3 = current.replaceFirst("metadata v1", "metadata v3")
+        fakeApi.remoteNotes.add(NoteDto(id = 99L, content = v3, modified = 20L, etag = "a"))
+        fakeApi.rejectColorUpdate = true
+        assertTrue(repository.syncWithServer().isSuccess)
+        assertEquals(v3, fakeApi.remoteNotes.single().content)
+        fakeApi.rejectColorUpdate = false
+        assertTrue(repository.syncWithServer().isSuccess)
+        assertEquals(current, fakeApi.remoteNotes.single().content)
     }
 
     private class FakeNoteDao : NoteDao {

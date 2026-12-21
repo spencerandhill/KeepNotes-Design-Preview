@@ -11,14 +11,13 @@ import com.keepnc.data.local.SyncStatus
  */
 internal object NoteMetadataEdits {
     fun withAccent(note: NoteEntity, accent: CardAccent): NoteEntity? {
-        val initialized = NoteColorMetadata.initialize(note.content, MetadataTime.fromSeconds(note.modified)) ?: return null
-        val content = NoteColorMetadata.withAccent(initialized, accent) ?: return null
+        val content = NoteColorMetadata.withAccent(note.content, accent, MetadataTime.fromSeconds(note.modified)) ?: return null
         return withContent(note, content, MetadataField.COLOR)
     }
 
     fun withPlacement(note: NoteEntity, favorite: Boolean, placement: BoardPlacement?, userMoved: Boolean = true): NoteEntity? {
-        val initialized = NoteColorMetadata.initialize(note.content, MetadataTime.fromSeconds(note.modified)) ?: return null
-        val content = NoteColorMetadata.withPlacement(initialized, favorite, placement, userMoved = userMoved) ?: return null
+        val content = NoteColorMetadata.withPlacement(note.content, favorite, placement,
+            userMoved = userMoved, modified = MetadataTime.fromSeconds(note.modified)) ?: return null
         return withContent(note, content, MetadataField.ORDER)
     }
 
