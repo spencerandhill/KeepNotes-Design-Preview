@@ -96,4 +96,53 @@ class FavoriteToggleQueueTest {
         advanceUntilIdle()
         assertTrue(queue.pending.value.isEmpty())
     }
+    @Test
+    fun `cancelled timer cannot remove a new timer for the same note`() = runTest {
+        val saved = mutableListOf<Long>()
+        val queue = FavoriteToggleQueue(
+            scope = { this },
+            commit = { id, _, begin -> if (begin()) { saved.add(id); true } else false },
+            onSaved = {},
+            onFailure = { fail(it) }
+        )
+        queue.toggle(1L, false)
+        advanceTimeBy(1000)
+        queue.toggle(1L, false)
+        queue.toggle(1L, false)
+        runCurrent()
+        assertEquals(PendingFavoriteChange(true), queue.pending.value[1L])
+        advanceTimeBy(1999)
+        runCurrent()
+        assertTrue(saved.isEmpty())
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(listOf(1L), saved)
+        assertTrue(queue.pending.value.isEmpty())
+    }
+
+    @Test
+    fun `commit cannot be undone and failure removes the preview`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val errors = mutableListOf<String>()
+        val queue = FavoriteToggleQueue(
+            scope = { this },
+            commit = { _, _, begin ->
+                assertTrue(begin())
+                gate.await()
+                false
+            },
+            onSaved = { fail("Unexpected sync") },
+            onFailure = { errors.add(it) }
+        )
+        queue.toggle(1L, false)
+        advanceTimeBy(2000)
+        runCurrent()
+        assertEquals(PendingFavoriteChange(true, committing = true), queue.pending.value[1L])
+        queue.toggle(1L, false)
+        assertEquals(PendingFavoriteChange(true, committing = true), queue.pending.value[1L])
+        gate.complete(Unit)
+        runCurrent()
+        assertTrue(queue.pending.value.isEmpty())
+        assertEquals(listOf("Favorite change could not be saved"), errors)
+    }
 }

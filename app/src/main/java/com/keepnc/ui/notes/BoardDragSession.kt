@@ -1,9 +1,8 @@
 package com.keepnc.ui.notes
 
 import com.keepnc.data.local.NoteEntity
-import com.keepnc.data.local.SyncStatus
 import com.keepnc.data.settings.BoardOrdering
-import com.keepnc.data.settings.NoteColorMetadata
+import com.keepnc.data.settings.NoteMetadataEdits
 
 internal data class BoardDragCard(val id: Long, val favorite: Boolean)
 
@@ -19,40 +18,48 @@ internal class BoardDragSession(
 
     enum class Blocked { UNCHANGED, NEEDS_SYNC, INVALID_CONTENT }
 
-    data class Preview(
-        val requestedSlot: Int?,
-        val displayNotes: List<NoteEntity>,
-        val proposedNotes: List<NoteEntity>?,
-        val blocked: Blocked? = null
-    ) {
-        val valid: Boolean get() = proposedNotes != null
+    sealed interface Preview {
+        val requestedSlot: Int?
+        val displayNotes: List<NoteEntity>
+
+        /** No committable move: display the untouched board. */
+        data class Inactive(
+            override val requestedSlot: Int?,
+            override val displayNotes: List<NoteEntity>,
+            val blocked: Blocked? = null
+        ) : Preview
+
+        /** Only this state can be saved on drop. */
+        data class Ready(
+            override val requestedSlot: Int,
+            override val displayNotes: List<NoteEntity>,
+            val proposedNotes: List<NoteEntity>
+        ) : Preview
     }
 
-    var preview = Preview(null, original, null)
+    var preview: Preview = Preview.Inactive(null, original)
         private set
 
     fun hover(slot: Int?): Preview {
         if (slot == preview.requestedSlot) return preview
-        preview = if (slot == null) Preview(null, original, null) else calculate(slot)
+        preview = if (slot == null) Preview.Inactive(null, original) else calculate(slot)
         return preview
     }
 
     private fun calculate(slot: Int): Preview {
         val plan = when (val result = BoardOrdering.planPosition(group, source.id, slot)) {
-            BoardOrdering.MovePlan.Rejected -> return Preview(slot, original, null, Blocked.UNCHANGED)
-            BoardOrdering.MovePlan.NeedsSync -> return Preview(slot, original, null, Blocked.NEEDS_SYNC)
+            BoardOrdering.MovePlan.Rejected -> return Preview.Inactive(slot, original, Blocked.UNCHANGED)
+            BoardOrdering.MovePlan.NeedsSync -> return Preview.Inactive(slot, original, Blocked.NEEDS_SYNC)
             is BoardOrdering.MovePlan.Changes -> result.placements
         }
         // Validate that Markdown can actually hold every reservation before showing a valid target.
         val changed = original.map { note ->
             val placement = plan[note.id] ?: return@map note
-            val content = NoteColorMetadata.withPlacement(note.content, placement.favorite, placement)
-                ?: return Preview(slot, original, null, Blocked.INVALID_CONTENT)
-            if (content == note.content) note else note.copy(content = content, syncStatus =
-                if (note.serverId == null) SyncStatus.DIRTY else note.syncStatus.withMetadataChange(order = true))
+            NoteMetadataEdits.withPlacement(note, placement.favorite, placement)
+                ?: return Preview.Inactive(slot, original, Blocked.INVALID_CONTENT)
         }
         val proposed = BoardOrdering.sort(changed)
         val byId = original.associateBy { it.id }
-        return Preview(slot, proposed.map { byId.getValue(it.id) }, proposed)
+        return Preview.Ready(slot, proposed.map { byId.getValue(it.id) }, proposed)
     }
 }

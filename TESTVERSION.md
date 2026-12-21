@@ -1,4 +1,4 @@
-# KeepNotes Design Preview 0.9
+# KeepNotes Design Preview 0.10
 
 Experimenteller Designentwurf auf Basis von KeepNotes for Nextcloud 1.2.1, Upstream-Commit
 `017df7ef0bfba410da1f50db2b006197470a6e2f` (17.12.2026).
@@ -61,3 +61,15 @@ Hinweis: GitHub Actions erzeugt standardmäßig einen temporären Debug-Schlüss
 Die Android-Unit-Tests umfassen Persistenz-, Markdown-Roundtrip-, Offline-Farbänderungs- und konfliktgeschützte Metadaten-Tests. Der Build-Status der jeweiligen Version steht in GitHub Actions. Geräte- und Nextcloud-Integrationstests stehen aus.
 
 Der Branch `design-preview` enthält auch die separate Preview-Paketkennung und CI-Konfiguration.
+
+## 0.10 — internes Refactoring (keine neuen Funktionen)
+
+- Gemeinsame, seiteneffektfreie Metadaten-Änderungen für Sortiervorschau und tatsächliches Speichern. Änderungsdatum, Text und unveränderte Felder bleiben erhalten.
+- Die intern vorgemerkten Synchronisationsfelder werden als Menge modelliert. Alle bisherigen Room-Statusnamen bleiben exakt erhalten; keine Datenbankmigration.
+- Die Favoriten-Warteschlange hat einen einzigen internen Eintrag pro Notiz (Job und Vorschau), aus dem der UI-Zustand abgeleitet wird.
+- Sortiervorschau mit expliziten Zuständen für nicht speicherbare und speicherbare Ziele; die Kacheldarstellung unterscheidet aktives Ziehen und Speichern. Die Rasterposition wird aus den tatsächlichen Abschnittsüberschriften abgeleitet.
+- Gemeinsame Kodierung der v1-/v2-Sortierabschnitte; keine Änderung am Markdown-Speicherformat.
+- Die Synchronisationsphasen sowie Kachelbindung (Layout, Text, Status, Farben, Gesten) sind in benannte Funktionen aufgeteilt.
+- Regressionstests für alle bestehenden Sync-Statuswerte und Übergänge, Metadaten-Änderungen, Favoriten-Undo und Abschnittspositionen ergänzt.
+
+Bewusst nicht geändert, da es sich nicht mehr um reine Refactorings handeln würde: Konfliktentscheidungen bei gleichzeitigen Änderungen durch mehrere Clients, Lebensdauer noch nicht bestätigter Favoriten-Änderungen bei Prozessabbruch, Verhalten der Markdown-Vorschau bei komplexen Links und mögliche doppelte Titelbereinigung in der Kachel bei wiederholtem Titeltext. Die bisherigen Einschränkungen gelten weiter.

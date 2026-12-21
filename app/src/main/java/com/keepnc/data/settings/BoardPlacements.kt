@@ -20,7 +20,7 @@ data class BoardPlacements(
     fun encode(): String? = when {
         other == null -> favorite?.encode()
         favorite == null -> other.encode()
-        else -> "v2:${other.encode().removePrefix("v1:")}.${favorite.encode().removePrefix("v1:")}"
+        else -> "v2:${other.encodeSection()}.${favorite.encodeSection()}"
     }
 
     companion object {
@@ -31,8 +31,8 @@ data class BoardPlacements(
             if (!raw.startsWith("v2:")) return null
             val groups = raw.removePrefix("v2:").split('.')
             if (groups.size != 2) return null
-            val other = BoardPlacement.decode("v1:${groups[0]}") ?: return null
-            val favorite = BoardPlacement.decode("v1:${groups[1]}") ?: return null
+            val other = BoardPlacement.decodeSection(groups[0]) ?: return null
+            val favorite = BoardPlacement.decodeSection(groups[1]) ?: return null
             if (other.favorite || !favorite.favorite) return null
             return BoardPlacements(other, favorite)
         }

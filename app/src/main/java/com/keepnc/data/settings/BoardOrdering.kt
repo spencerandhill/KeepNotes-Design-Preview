@@ -18,17 +18,19 @@ object BoardOrdering {
         return sortGroup(favorites) + sortGroup(others)
     }
 
+    private data class Reservation(val note: NoteEntity, val requestedSlot: Int)
+
     private fun sortGroup(chronological: List<NoteEntity>): List<NoteEntity> {
         val fixed = chronological.mapNotNull { note ->
             activePlacement(note)?.let { placement ->
                 val arrivals = chronological.count { it.serverId == null || it.serverId !in placement.knownIds }
-                note to (placement.slot + arrivals)
+                Reservation(note, placement.slot + arrivals)
             }
-        }.sortedWith(compareBy<Pair<NoteEntity, Int>> { it.second }
-            .thenBy { it.first.serverId ?: it.first.id }.thenBy { it.first.id })
+        }.sortedWith(compareBy<Reservation> { it.requestedSlot }
+            .thenBy { it.note.serverId ?: it.note.id }.thenBy { it.note.id })
         if (fixed.isEmpty()) return chronological
         val slots = arrayOfNulls<NoteEntity>(chronological.size)
-        val reserved = fixed.mapTo(hashSetOf()) { it.first.id }
+        val reserved = fixed.mapTo(hashSetOf()) { it.note.id }
         var earliest = 0
         fixed.forEachIndexed { index, (note, requested) ->
             // Deletions can shrink the group: fit remaining reservations without losing any note.
@@ -43,17 +45,20 @@ object BoardOrdering {
 
     fun planDrop(notes: List<NoteEntity>, from: Long, to: Long, after: Boolean): MovePlan {
         val source = notes.find { it.id == from } ?: return MovePlan.Rejected
-        val group = sort(notes).filter { it.favorite == source.favorite }
-        if (from == to || group.none { it.id == to } || group.none { it.id == from }) return MovePlan.Rejected
+        val group = sortGroup(notes.filter { it.favorite == source.favorite }.sortedWith(byDate))
+        if (from == to || group.none { it.id == to }) return MovePlan.Rejected
         val target = group.filterNot { it.id == from }.indexOfFirst { it.id == to }
-        return plan(group, from, target + if (after) 1 else 0, if (after) 1 else -1)
+        val requested = if (after) target + 1 else target
+        val direction = if (after) 1 else -1
+        return plan(group, from, requested, direction)
     }
 
     fun planPosition(notes: List<NoteEntity>, id: Long, slot: Int): MovePlan {
         val source = notes.find { it.id == id } ?: return MovePlan.Rejected
-        val group = sort(notes).filter { it.favorite == source.favorite }
+        val group = sortGroup(notes.filter { it.favorite == source.favorite }.sortedWith(byDate))
         val current = group.indexOfFirst { it.id == id }
-        return plan(group, id, slot, if (slot > current) 1 else -1)
+        val direction = if (slot > current) 1 else -1
+        return plan(group, id, slot, direction)
     }
 
     private fun plan(group: List<NoteEntity>, id: Long, requested: Int, step: Int): MovePlan {

@@ -173,9 +173,8 @@ class NotesFragment : Fragment() {
                 refreshBoardControls()
             },
             onCommit = { session, preview ->
-                val slot = checkNotNull(preview.requestedSlot)
-                saveBoardOrder(session, preview) {
-                    viewModel.commitBoardPreview(session.group, session.source.id, slot)
+                saveBoardOrder(AcceptedDrag(session, preview)) {
+                    viewModel.commitBoardPreview(session.group, session.source.id, preview.requestedSlot)
                 }
             },
             onBlocked = { blocked ->
@@ -467,13 +466,17 @@ class NotesFragment : Fragment() {
         dialog.show()
     }
 
+    private data class AcceptedDrag(
+        val session: BoardDragSession,
+        val preview: BoardDragSession.Preview.Ready
+    )
+
     private fun saveBoardOrder(
-        session: BoardDragSession? = null,
-        preview: BoardDragSession.Preview? = null,
+        drag: AcceptedDrag? = null,
         change: suspend () -> BoardOrderResult
     ) {
-        if (orderSaving || !canSortBoard() || (session == null && (dragging || viewModel.pendingFavorites.value.isNotEmpty()))) {
-            if (session != null) adapter.finishDragPreview()
+        if (orderSaving || !canSortBoard() || (drag == null && (dragging || viewModel.pendingFavorites.value.isNotEmpty()))) {
+            if (drag != null) adapter.finishDragPreview()
             return
         }
         orderSaving = true
@@ -497,11 +500,11 @@ class NotesFragment : Fragment() {
             } finally {
                 orderSaving = false
                 if (_binding != null) {
-                    if (session != null) adapter.finishDragPreview(
-                        original = session.original,
-                        savedNotes = preview?.proposedNotes?.takeIf { saved }
+                    if (drag != null) adapter.finishDragPreview(
+                        original = drag.session.original,
+                        savedNotes = drag.preview.proposedNotes.takeIf { saved }
                     )
-                    if (session == null && saved) exitSelectionMode()
+                    if (drag == null && saved) exitSelectionMode()
                     refreshBoardControls()
                 }
             }
@@ -537,7 +540,7 @@ class NotesFragment : Fragment() {
                 else Color.parseColor(if (dark) accent.darkHex else accent.lightHex)
             val foreground = if (accent == CardAccent.DEFAULT)
                 com.google.android.material.color.MaterialColors.getColor(binding.root, com.google.android.material.R.attr.colorOnSurface)
-                else Color.parseColor(if (dark) "#F4F2EF" else "#202722")
+                else Color.parseColor(CardAccent.customForegroundHex(dark))
             val option = MaterialRadioButton(context).apply {
                 text = getString(accent.labelRes)
                 setTextColor(foreground)

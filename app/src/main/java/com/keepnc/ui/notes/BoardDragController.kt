@@ -17,7 +17,7 @@ internal class BoardDragController(
     private val adapter: NoteCardAdapter,
     private val canDrag: () -> Boolean,
     private val onDragStateChanged: (Boolean) -> Unit,
-    private val onCommit: (BoardDragSession, BoardDragSession.Preview) -> Unit,
+    private val onCommit: (BoardDragSession, BoardDragSession.Preview.Ready) -> Unit,
     private val onBlocked: (BoardDragSession.Blocked) -> Unit
 ) : View.OnDragListener {
     private var session: BoardDragSession? = null
@@ -76,10 +76,7 @@ internal class BoardDragController(
                 pointerX = event.x
                 pointerY = event.y
                 // Don't let animated, variable-height rows change the target under a stationary finger.
-                if (lastHitX.isNaN() || abs(pointerX - lastHitX) >= 2 * density ||
-                    abs(pointerY - lastHitY) >= 2 * density) {
-                    updateHover()
-                }
+                if (pointerMoved()) updateHover()
             }
             DragEvent.ACTION_DRAG_EXITED -> {
                 inside = false
@@ -95,13 +92,10 @@ internal class BoardDragController(
                 val last = active.preview
                 // Commit only a position actually previewed. If Android delivers a final location
                 // outside that area, do not silently save a different position.
-                val moved = lastHitX.isNaN() || abs(pointerX - lastHitX) >= 2 * density ||
-                    abs(pointerY - lastHitY) >= 2 * density
-                val stillValid = inside && pointerX >= 0 && pointerX < recycler.width &&
-                    pointerY >= 0 && pointerY < recycler.height &&
-                    (!moved || hitSlot(active) == last.requestedSlot)
+                val stillValid = inside && pointerInsideBoard() &&
+                    (!pointerMoved() || hitSlot(active) == last.requestedSlot)
                 stopTracking()
-                if (stillValid && last.valid) {
+                if (stillValid && last is BoardDragSession.Preview.Ready) {
                     adapter.acceptDragPreview()
                     onCommit(active, last)
                     onDragStateChanged(false)
@@ -109,8 +103,11 @@ internal class BoardDragController(
                 }
                 adapter.finishDragPreview()
                 onDragStateChanged(false)
-                if (stillValid && last.blocked != null && last.blocked != BoardDragSession.Blocked.UNCHANGED)
-                    onBlocked(last.blocked)
+                if (stillValid && last is BoardDragSession.Preview.Inactive) {
+                    val blocked = last.blocked
+                    if (blocked != null && blocked != BoardDragSession.Blocked.UNCHANGED)
+                        onBlocked(blocked)
+                }
                 return false
             }
             DragEvent.ACTION_DRAG_ENDED -> cancel()
@@ -131,13 +128,12 @@ internal class BoardDragController(
     private fun show(active: BoardDragSession, slot: Int?) {
         val previous = active.preview
         val next = active.hover(slot)
-        if (previous !== next) adapter.showDragPreview(next.displayNotes, active.source.id, next.valid)
+        if (previous !== next) adapter.showDragPreview(next.displayNotes, active.source.id, next is BoardDragSession.Preview.Ready)
     }
 
     /** Cards in each row occupy logical cells; gaps and a last half-empty row are droppable. */
     private fun hitSlot(active: BoardDragSession): Int? {
-        if (pointerX < 0 || pointerX >= recycler.width || pointerY < 0 || pointerY >= recycler.height)
-            return null
+        if (!pointerInsideBoard()) return null
         val layout = recycler.layoutManager ?: return null
         var position = RecyclerView.NO_POSITION
         var distance = Float.MAX_VALUE
@@ -156,11 +152,15 @@ internal class BoardDragController(
             }
         }
         if (position == RecyclerView.NO_POSITION) return null
-        // Headers and group sizes remain unchanged throughout the preview.
-        val groupStart = if (active.source.favorite) 1 else
-            active.original.count { it.favorite }.let { if (it == 0) 1 else it + 2 }
-        return (position - groupStart).takeIf { it in active.group.indices }
+        return adapter.groupSlotAt(position)?.takeIf { it in active.group.indices }
     }
+
+    private fun pointerInsideBoard(): Boolean =
+        pointerX >= 0 && pointerX < recycler.width && pointerY >= 0 && pointerY < recycler.height
+
+    private fun pointerMoved(): Boolean =
+        lastHitX.isNaN() || abs(pointerX - lastHitX) >= 2 * density ||
+            abs(pointerY - lastHitY) >= 2 * density
 
     /** A changed snapshot invalidates the drag rather than silently saving a different order. */
     fun onNotesChanged(notes: List<NoteEntity>) {

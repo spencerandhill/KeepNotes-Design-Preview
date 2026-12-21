@@ -1,37 +1,31 @@
 package com.keepnc.data.local
 
+/** Independently mergeable changes, as opposed to a full local text edit. */
+enum class MetadataField { COLOR, ORDER, FAVORITE }
+
 /**
- * Tracks whether a note has been synced with the Nextcloud server.
- *
- * DIRTY carries a full local text edit; the individual metadata states carry only the fields
- * that need merging into the latest complete server document.
- * Persisted by name, including the existing color/order states.
+ * Tracks pending synchronization. Room persists the enum names, so keep every existing
+ * value even though the set of fields is a simpler representation inside the app.
+ * DIRTY means the entire local document must be pushed; PENDING_DELETE takes precedence.
  */
-enum class SyncStatus(
-    val pendingColor: Boolean = false,
-    val pendingOrder: Boolean = false,
-    val pendingFavorite: Boolean = false
-) {
+enum class SyncStatus(vararg fields: MetadataField) {
     SYNCED,
     DIRTY,
-    COLOR_DIRTY(pendingColor = true),
-    ORDER_DIRTY(pendingOrder = true),
-    COLOR_ORDER_DIRTY(pendingColor = true, pendingOrder = true),
-    FAVORITE_DIRTY(pendingFavorite = true),
-    COLOR_FAVORITE_DIRTY(pendingColor = true, pendingFavorite = true),
-    ORDER_FAVORITE_DIRTY(pendingOrder = true, pendingFavorite = true),
-    COLOR_ORDER_FAVORITE_DIRTY(pendingColor = true, pendingOrder = true, pendingFavorite = true),
+    COLOR_DIRTY(MetadataField.COLOR),
+    ORDER_DIRTY(MetadataField.ORDER),
+    COLOR_ORDER_DIRTY(MetadataField.COLOR, MetadataField.ORDER),
+    FAVORITE_DIRTY(MetadataField.FAVORITE),
+    COLOR_FAVORITE_DIRTY(MetadataField.COLOR, MetadataField.FAVORITE),
+    ORDER_FAVORITE_DIRTY(MetadataField.ORDER, MetadataField.FAVORITE),
+    COLOR_ORDER_FAVORITE_DIRTY(MetadataField.COLOR, MetadataField.ORDER, MetadataField.FAVORITE),
     PENDING_DELETE;
 
-    val metadataDirty: Boolean get() = pendingColor || pendingOrder || pendingFavorite
+    val pendingFields: Set<MetadataField> = fields.toSet()
+    val metadataDirty: Boolean get() = pendingFields.isNotEmpty()
 
-    fun withMetadataChange(color: Boolean = false, order: Boolean = false, favorite: Boolean = false): SyncStatus {
+    fun withMetadataChange(field: MetadataField): SyncStatus {
         if (this == DIRTY || this == PENDING_DELETE) return this
-        return entries.first {
-            it != DIRTY && it != PENDING_DELETE &&
-                it.pendingColor == (color || pendingColor) &&
-                it.pendingOrder == (order || pendingOrder) &&
-                it.pendingFavorite == (favorite || pendingFavorite)
-        }
+        val updated = pendingFields + field
+        return entries.first { it.pendingFields == updated }
     }
 }

@@ -20,5 +20,9 @@ enum class CardAccent(
 
     companion object {
         fun fromKey(key: String?): CardAccent = entries.firstOrNull { it.key == key } ?: DEFAULT
+
+        // Custom accent backgrounds use the same text palette in the picker and on cards.
+        fun customForegroundHex(dark: Boolean): String = if (dark) "#F4F2EF" else "#202722"
+        fun customSecondaryHex(dark: Boolean): String = if (dark) "#E2DEDA" else "#35443D"
     }
 }

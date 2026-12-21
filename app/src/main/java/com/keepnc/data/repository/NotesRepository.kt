@@ -1,6 +1,7 @@
 package com.keepnc.data.repository
 
 import android.util.Log
+import com.keepnc.data.local.MetadataField
 import com.keepnc.data.local.NoteDao
 import com.keepnc.data.local.NoteEntity
 import com.keepnc.data.local.SyncStatus
@@ -9,6 +10,7 @@ import com.keepnc.data.remote.ServerUrlUtils
 import com.keepnc.data.remote.dto.NoteCreateRequest
 import com.keepnc.data.remote.dto.NoteContentUpdateRequest
 import com.keepnc.data.settings.NoteColorMetadata
+import com.keepnc.data.settings.NoteMetadataEdits
 import com.keepnc.data.settings.CardAccent
 import com.keepnc.data.settings.BoardOrdering
 import kotlinx.coroutines.flow.first
@@ -168,11 +170,8 @@ class NotesRepository @Inject constructor(
         syncMutex.withLock {
             val local = noteDao.getNoteById(id) ?: return@withLock false
             if (local.syncStatus == SyncStatus.PENDING_DELETE) return@withLock false
-            val updated = NoteColorMetadata.withAccent(local.content, accent) ?: return@withLock false
-            if (updated == local.content) return@withLock true
-            val status = if (local.serverId == null || local.syncStatus == SyncStatus.DIRTY)
-                SyncStatus.DIRTY else local.syncStatus.withMetadataChange(color = true)
-            noteDao.update(local.copy(content = updated, syncStatus = status))
+            val updated = NoteMetadataEdits.withAccent(local, accent) ?: return@withLock false
+            if (updated != local) noteDao.update(updated)
             true
         }
     }
@@ -185,10 +184,8 @@ class NotesRepository @Inject constructor(
             if (!beginCommit()) return@withLock false
             val local = noteDao.getNoteById(id) ?: return@withLock false
             if (local.syncStatus == SyncStatus.PENDING_DELETE) return@withLock false
-            if (local.favorite == favorite) return@withLock true
-            val status = if (local.serverId == null) SyncStatus.DIRTY
-                else local.syncStatus.withMetadataChange(favorite = true)
-            noteDao.update(local.copy(favorite = favorite, syncStatus = status))
+            val updated = NoteMetadataEdits.withFavorite(local, favorite)
+            if (updated != local) noteDao.update(updated)
             true
         }
     }
@@ -223,13 +220,9 @@ class NotesRepository @Inject constructor(
             val changed = mutableListOf<NoteEntity>()
             for ((id, placement) in plan) {
                 val local = noteDao.getNoteById(id) ?: return@withLock BoardOrderResult.UNCHANGED
-                val updated = NoteColorMetadata.withPlacement(local.content, placement.favorite, placement)
+                val updated = NoteMetadataEdits.withPlacement(local, placement.favorite, placement)
                     ?: return@withLock BoardOrderResult.INVALID_CONTENT
-                if (updated != local.content) {
-                    changed.add(local.copy(content = updated, syncStatus =
-                        if (local.serverId == null) SyncStatus.DIRTY
-                        else local.syncStatus.withMetadataChange(order = true)))
-                }
+                if (updated != local) changed.add(updated)
             }
             if (changed.isEmpty()) return@withLock BoardOrderResult.UNCHANGED
             noteDao.updateAll(changed)
@@ -241,12 +234,10 @@ class NotesRepository @Inject constructor(
         syncMutex.withLock {
             val local = noteDao.getNoteById(id) ?: return@withLock BoardOrderResult.UNCHANGED
             if (local.syncStatus == SyncStatus.PENDING_DELETE) return@withLock BoardOrderResult.UNCHANGED
-            val updated = NoteColorMetadata.withPlacement(local.content, local.favorite, null)
+            val updated = NoteMetadataEdits.withPlacement(local, local.favorite, null)
                 ?: return@withLock BoardOrderResult.INVALID_CONTENT
-            if (updated == local.content) return@withLock BoardOrderResult.UNCHANGED
-            noteDao.update(local.copy(content = updated, syncStatus =
-                if (local.serverId == null) SyncStatus.DIRTY
-                else local.syncStatus.withMetadataChange(order = true)))
+            if (updated == local) return@withLock BoardOrderResult.UNCHANGED
+            noteDao.update(updated)
             BoardOrderResult.SAVED
         }
     }
@@ -261,15 +252,15 @@ class NotesRepository @Inject constructor(
         val remoteContent = remote.content ?: error("Server omitted note content")
         check(!remote.readonly) { "Cannot update a read-only note" }
         var updated = remoteContent
-        if (local.syncStatus.pendingColor) {
+        if (MetadataField.COLOR in local.syncStatus.pendingFields) {
             updated = NoteColorMetadata.withColorKey(updated, pending.key)
                 ?: error("Cannot safely append the color marker")
         }
-        if (local.syncStatus.pendingOrder) {
+        if (MetadataField.ORDER in local.syncStatus.pendingFields) {
             updated = NoteColorMetadata.withOrder(updated, pending.order)
                 ?: error("Cannot safely append the order marker")
         }
-        val favorite = local.favorite.takeIf { local.syncStatus.pendingFavorite }
+        val favorite = local.favorite.takeIf { MetadataField.FAVORITE in local.syncStatus.pendingFields }
         val result = if (updated == remoteContent && (favorite == null || favorite == remote.favorite)) remote else {
             // Always send the full Markdown, including comments. A metadata/favorite change
             // should not turn an otherwise untouched automatic card into a recent note.
@@ -331,141 +322,10 @@ class NotesRepository @Inject constructor(
                 runCatching {
                     Log.d(tag, "Starting syncWithServer...")
 
-                    // Step 1: Push dirty notes
-                    val dirtyNotes = noteDao.getDirtyNotes()
-                    Log.d(tag, "Pushing ${dirtyNotes.size} dirty notes...")
-                    var metadataSyncFailed = false
-                    for (note in dirtyNotes) {
-                        try {
-                            if (note.syncStatus.metadataDirty) {
-                                pushMetadataChange(note)
-                                continue
-                            }
-                            if (note.serverId == null) {
-                                // New note: create on server
-                                val dto = notesApi.createNote(
-                                    NoteCreateRequest(note.title, note.content, note.category, note.favorite)
-                                )
-                                reconcilePushedNote(pushedSnapshot = note, dto = dto, wasCreatedOnServer = true)
-                            } else {
-                                // Existing note: update on server
-                                val dto = notesApi.updateNote(
-                                    note.serverId,
-                                    NoteUpdateRequest(note.title, note.content, note.category, note.favorite)
-                                )
-                                reconcilePushedNote(pushedSnapshot = note, dto = dto, wasCreatedOnServer = false)
-                            }
-                        } catch (e: HttpException) {
-                            if (note.syncStatus.metadataDirty) {
-                                metadataSyncFailed = true
-                                Log.w(tag, "Metadata change remains queued for note ${note.id}: ${e.message}")
-                            } else if (e.code() == 404 && note.serverId != null) {
-                                // Note was deleted on server while we had local edits. Re-create on server
-                                val dto = notesApi.createNote(
-                                    NoteCreateRequest(note.title, note.content, note.category, note.favorite)
-                                )
-                                reconcilePushedNote(pushedSnapshot = note, dto = dto, wasCreatedOnServer = true)
-                            } else {
-                                Log.e(tag, "Failed to push note ${note.id}: ${e.message}")
-                            }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            if (note.syncStatus.metadataDirty) metadataSyncFailed = true
-                            Log.e(tag, "Failed to push note ${note.id}: ${e.message}")
-                        }
-                    }
-
-                    // Step 2: Push pending deletes
-                    val pendingDeletes = noteDao.getPendingDeleteNotes()
-                    Log.d(tag, "Pushing ${pendingDeletes.size} pending deletes...")
-                    for (note in pendingDeletes) {
-                        try {
-                            if (note.serverId != null) {
-                                notesApi.deleteNote(note.serverId)
-                            }
-                            noteDao.delete(note)
-                        } catch (e: HttpException) {
-                            if (e.code() == 404) {
-                                // Already gone from server; remove local row
-                                noteDao.delete(note)
-                            } else {
-                                Log.e(tag, "Failed to delete note ${note.id} on server: ${e.message}")
-                            }
-                        } catch (e: Exception) {
-                            Log.e(tag, "Failed to delete note ${note.id} on server: ${e.message}")
-                        }
-                    }
-                    // Clean up purely local notes marked for deletion that were never pushed to server
-                    noteDao.deletePureLocalPendingDeletes()
-
-                    // Step 3: Fetch all notes from server
-                    Log.d(tag, "Fetching all notes from server...")
-                    val serverNotes = notesApi.getNotes()
-                    Log.d(tag, "Received ${serverNotes.size} notes from server.")
-
-                    for (dto in serverNotes) {
-                        val matchingNotes = noteDao.getNotesByServerId(dto.id)
-                        if (matchingNotes.isNotEmpty()) {
-                            // Local deduplication: keep the first note as primary, delete any duplicates
-                            val primary = matchingNotes.first()
-                            for (duplicate in matchingNotes.drop(1)) {
-                                Log.w(tag, "Removing duplicate local note id=${duplicate.id} for serverId=${dto.id}")
-                                noteDao.deleteById(duplicate.id)
-                            }
-
-                            if (primary.syncStatus == SyncStatus.SYNCED) {
-                                // Server wins if newer
-                                if (serverIsNewer(dto, primary)) {
-                                    noteDao.update(
-                                        primary.copy(
-                                            title = dto.title ?: "",
-                                            content = dto.content ?: "",
-                                            category = dto.category ?: "",
-                                            favorite = dto.favorite,
-                                            etag = dto.etag,
-                                            modified = dto.modified
-                                        )
-                                    )
-                                }
-                            }
-                            // If local is DIRTY, we already pushed it in Step 1 or will push next time
-                        } else {
-                            // Note doesn't exist locally: insert it
-                            noteDao.insert(
-                                NoteEntity(
-                                    serverId = dto.id,
-                                    title = dto.title ?: "",
-                                    content = dto.content ?: "",
-                                    category = dto.category ?: "",
-                                    favorite = dto.favorite,
-                                    etag = dto.etag,
-                                    modified = dto.modified,
-                                    syncStatus = SyncStatus.SYNCED
-                                )
-                            )
-                        }
-                    }
-
-                    // Step 4: Server-side deletions
-                    // Delete local SYNCED notes that no longer exist on the server
-                    val serverIds = serverNotes.map { it.id }
-                    if (serverIds.isEmpty()) {
-                        // Server is completely empty — remove all synced notes
-                        noteDao.deleteAllSynced()
-                    } else {
-                        noteDao.deleteSyncedNotesNotIn(serverIds)
-                    }
-
-                    // Step 5: Best-effort refresh of Nextcloud Notes settings (notesPath)
-                    runCatching {
-                        val remoteNotesPath = notesApi.getSettings().notesPath
-                        if (remoteNotesPath != null) {
-                            settingsStorage.setNotesPath(remoteNotesPath)
-                        }
-                    }.onFailure { e ->
-                        Log.w(tag, "Failed to refresh Nextcloud Notes settings: ${e.message}")
-                    }
+                    val metadataSyncFailed = pushDirtyNotes()
+                    pushPendingDeletes()
+                    refreshLocalNotes()
+                    refreshNotesPath()
 
                     check(!metadataSyncFailed) { "One or more note metadata changes are still queued" }
                     Log.d(tag, "Sync completed successfully.")
@@ -476,6 +336,138 @@ class NotesRepository @Inject constructor(
             } finally {
                 _isSyncing.value = false
             }
+        }
+    }
+
+    /** Returns true if any metadata-only push is still queued after an error. */
+    private suspend fun pushDirtyNotes(): Boolean {
+        val dirtyNotes = noteDao.getDirtyNotes()
+        Log.d(tag, "Pushing ${dirtyNotes.size} dirty notes...")
+        var metadataSyncFailed = false
+        for (note in dirtyNotes) {
+            try {
+                if (note.syncStatus.metadataDirty) {
+                    pushMetadataChange(note)
+                    continue
+                }
+                if (note.serverId == null) {
+                    // New note: create on server
+                    createOnServer(note)
+                } else {
+                    // Existing note: update on server
+                    val dto = notesApi.updateNote(
+                        note.serverId,
+                        NoteUpdateRequest(note.title, note.content, note.category, note.favorite)
+                    )
+                    reconcilePushedNote(pushedSnapshot = note, dto = dto, wasCreatedOnServer = false)
+                }
+            } catch (e: HttpException) {
+                if (note.syncStatus.metadataDirty) {
+                    metadataSyncFailed = true
+                    Log.w(tag, "Metadata change remains queued for note ${note.id}: ${e.message}")
+                } else if (e.code() == 404 && note.serverId != null) {
+                    // Note was deleted on server while we had local edits. Re-create on server
+                    createOnServer(note)
+                } else {
+                    Log.e(tag, "Failed to push note ${note.id}: ${e.message}")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (note.syncStatus.metadataDirty) metadataSyncFailed = true
+                Log.e(tag, "Failed to push note ${note.id}: ${e.message}")
+            }
+        }
+        return metadataSyncFailed
+    }
+
+    private suspend fun createOnServer(note: NoteEntity) {
+        val dto = notesApi.createNote(
+            NoteCreateRequest(note.title, note.content, note.category, note.favorite)
+        )
+        reconcilePushedNote(pushedSnapshot = note, dto = dto, wasCreatedOnServer = true)
+    }
+
+    private suspend fun pushPendingDeletes() {
+        val pendingDeletes = noteDao.getPendingDeleteNotes()
+        Log.d(tag, "Pushing ${pendingDeletes.size} pending deletes...")
+        for (note in pendingDeletes) {
+            try {
+                if (note.serverId != null) {
+                    notesApi.deleteNote(note.serverId)
+                }
+                noteDao.delete(note)
+            } catch (e: HttpException) {
+                if (e.code() == 404) {
+                    // Already gone from server; remove local row
+                    noteDao.delete(note)
+                } else {
+                    Log.e(tag, "Failed to delete note ${note.id} on server: ${e.message}")
+                }
+            } catch (e: Exception) {
+                Log.e(tag, "Failed to delete note ${note.id} on server: ${e.message}")
+            }
+        }
+        // Clean up purely local notes marked for deletion that were never pushed to server
+        noteDao.deletePureLocalPendingDeletes()
+    }
+
+    private suspend fun refreshLocalNotes() {
+        Log.d(tag, "Fetching all notes from server...")
+        val serverNotes = notesApi.getNotes()
+        Log.d(tag, "Received ${serverNotes.size} notes from server.")
+
+        for (dto in serverNotes) {
+            val matchingNotes = noteDao.getNotesByServerId(dto.id)
+            if (matchingNotes.isNotEmpty()) {
+                // Local deduplication: keep the first note as primary, delete any duplicates
+                val primary = matchingNotes.first()
+                for (duplicate in matchingNotes.drop(1)) {
+                    Log.w(tag, "Removing duplicate local note id=${duplicate.id} for serverId=${dto.id}")
+                    noteDao.deleteById(duplicate.id)
+                }
+
+                if (primary.syncStatus == SyncStatus.SYNCED) {
+                    // Server wins if newer
+                    if (serverIsNewer(dto, primary)) {
+                        noteDao.update(
+                            primary.copy(
+                                title = dto.title ?: "",
+                                content = dto.content ?: "",
+                                category = dto.category ?: "",
+                                favorite = dto.favorite,
+                                etag = dto.etag,
+                                modified = dto.modified
+                            )
+                        )
+                    }
+                }
+                // If local is DIRTY, we already pushed it in Step 1 or will push next time
+            } else {
+                // Note doesn't exist locally: insert it.
+                noteDao.insert(dto.toEntity())
+            }
+        }
+
+        // Step 4: Server-side deletions
+        // Delete local SYNCED notes that no longer exist on the server
+        val serverIds = serverNotes.map { it.id }
+        if (serverIds.isEmpty()) {
+            // Server is completely empty — remove all synced notes
+            noteDao.deleteAllSynced()
+        } else {
+            noteDao.deleteSyncedNotesNotIn(serverIds)
+        }
+    }
+
+    private suspend fun refreshNotesPath() {
+        runCatching {
+            val remoteNotesPath = notesApi.getSettings().notesPath
+            if (remoteNotesPath != null) {
+                settingsStorage.setNotesPath(remoteNotesPath)
+            }
+        }.onFailure { e ->
+            Log.w(tag, "Failed to refresh Nextcloud Notes settings: ${e.message}")
         }
     }
 

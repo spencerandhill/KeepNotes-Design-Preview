@@ -51,9 +51,13 @@ class NoteCardAdapter(
 
     private var committedNotes: List<NoteEntity> = emptyList()
     private var items: List<NoteBoardItem> = emptyList()
-    private var previewActive = false
-    private var ghostId: Long? = null
-    private var ghostValid = false
+    private sealed interface DragPresentation {
+        data class Dragging(val sourceId: Long, val valid: Boolean) : DragPresentation
+        data object Saving : DragPresentation
+    }
+
+    private var dragPresentation: DragPresentation? = null
+    private val ghost get() = dragPresentation as? DragPresentation.Dragging
 
     init { setHasStableIds(true) }
 
@@ -100,10 +104,22 @@ class NoteCardAdapter(
         private var starForeground = 0
         private var starSecondary = 0
 
+        private fun dp(value: Int): Int =
+            (value * binding.root.resources.displayMetrics.density + 0.5f).toInt()
+
         fun bind(note: NoteEntity) {
+            applyCardStyle()
+            bindNoteText(note)
+            bindStatus(note)
+            applyCardColors(note)
+            bindInteractions(note)
+            normalStroke = binding.root.strokeColor
+            normalWidth = binding.root.strokeWidth
+            bindDragAppearance(note)
+        }
+
+        private fun applyCardStyle() {
             val card = binding.root
-            val density = card.resources.displayMetrics.density
-            fun dp(value: Int) = (value * density + 0.5f).toInt()
             val classic = cardStyle == CardStyle.CLASSIC
             card.radius = dp(cardStyle.radiusDp).toFloat()
             card.updateLayoutParams<ViewGroup.MarginLayoutParams> {
@@ -117,7 +133,9 @@ class NoteCardAdapter(
             binding.tvContent.setTextSize(TypedValue.COMPLEX_UNIT_SP, cardFontSize.cardContentSp + cardStyle.fontBoostSp)
             binding.tvContent.maxLines = cardStyle.previewLines
             binding.tvContent.setLineSpacing(dp(if (classic) 0 else 2).toFloat(), 1f)
+        }
 
+        private fun bindNoteText(note: NoteEntity) {
             // Title — hide when blank so the card looks cleaner
             if (note.title.isBlank()) {
                 binding.tvTitle.visibility = View.GONE
@@ -159,7 +177,9 @@ class NoteCardAdapter(
                 binding.tvCategory.visibility = View.VISIBLE
                 binding.tvCategory.text = note.category
             }
+        }
 
+        private fun bindStatus(note: NoteEntity) {
             // The star's appearance can change independently of the card's saved favorite group.
             binding.ivFavorite.visibility = View.VISIBLE
             binding.ivFavorite.setOnClickListener { onFavoriteClick(note) }
@@ -167,7 +187,10 @@ class NoteCardAdapter(
             // Sync indicator dot — visible when the note has local unsaved changes
             binding.ivSyncIndicator.visibility =
                 if (note.syncStatus != SyncStatus.SYNCED) View.VISIBLE else View.GONE
+        }
 
+        private fun applyCardColors(note: NoteEntity) {
+            val card = binding.root
             // Reset all visual properties on every bind (holders are recycled).
             val selected = note.id in selectedIds
             val dark = (card.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
@@ -181,10 +204,10 @@ class NoteCardAdapter(
                 else -> MaterialColors.getColor(card, com.google.android.material.R.attr.colorSurface)
             }
             val foreground = if (selected) MaterialColors.getColor(card, com.google.android.material.R.attr.colorOnSecondaryContainer)
-                else if (customAccent) Color.parseColor(if (dark) "#F4F2EF" else "#202722")
+                else if (customAccent) Color.parseColor(CardAccent.customForegroundHex(dark))
                 else MaterialColors.getColor(card, com.google.android.material.R.attr.colorOnSurface)
             val secondary = if (selected) foreground
-                else if (customAccent) Color.parseColor(if (dark) "#E2DEDA" else "#35443D")
+                else if (customAccent) Color.parseColor(CardAccent.customSecondaryHex(dark))
                 else MaterialColors.getColor(card, com.google.android.material.R.attr.colorOnSurfaceVariant)
             card.setCardBackgroundColor(background)
             card.strokeWidth = dp(if (selected) 3 else cardStyle.strokeDp)
@@ -198,7 +221,10 @@ class NoteCardAdapter(
             starSecondary = secondary
             bindFavoriteAppearance(note)
             card.isSelected = selected
+        }
 
+        private fun bindInteractions(note: NoteEntity) {
+            val card = binding.root
             binding.root.setOnClickListener { onNoteClick(note) }
             fun onLongPress(): Boolean {
                 if (!canStartDrag()) return onNoteLongClick(note)
@@ -211,9 +237,6 @@ class NoteCardAdapter(
             }
             binding.root.setOnLongClickListener { onLongPress() }
             binding.ivFavorite.setOnLongClickListener { onLongPress() }
-            normalStroke = card.strokeColor
-            normalWidth = card.strokeWidth
-            bindDragAppearance(note)
         }
 
         fun bindFavoriteAppearance(note: NoteEntity) {
@@ -235,12 +258,13 @@ class NoteCardAdapter(
         /** A translucent card marks the actual destination (the floating shadow follows the finger). */
         fun bindDragAppearance(note: NoteEntity) {
             val card = binding.root
-            val ghost = note.id == ghostId
-            binding.cardContent.alpha = if (ghost) 0.16f else 1f
-            card.strokeColor = if (ghost && ghostValid)
+            val isGhost = note.id == ghost?.sourceId
+            val validTarget = isGhost && ghost?.valid == true
+            binding.cardContent.alpha = if (isGhost) 0.16f else 1f
+            card.strokeColor = if (validTarget)
                 MaterialColors.getColor(card, com.google.android.material.R.attr.colorPrimary)
             else normalStroke
-            card.strokeWidth = if (ghost && ghostValid)
+            card.strokeWidth = if (validTarget)
                 (3 * card.resources.displayMetrics.density + 0.5f).toInt()
             else normalWidth
 
@@ -253,36 +277,32 @@ class NoteCardAdapter(
 
     fun submitNotes(notes: List<NoteEntity>) {
         committedNotes = notes
-        if (!previewActive) replaceItems(buildNoteBoardItems(notes))
+        if (dragPresentation == null) replaceItems(buildNoteBoardItems(notes))
     }
 
     fun snapshotNotes(): List<NoteEntity> = committedNotes
 
     fun showDragPreview(notes: List<NoteEntity>, sourceId: Long, valid: Boolean) {
-        previewActive = true
-        val appearanceChanged = ghostId != sourceId || ghostValid != valid
-        ghostId = sourceId
-        ghostValid = valid
+        val presentation = DragPresentation.Dragging(sourceId, valid)
+        val appearanceChanged = ghost != presentation
+        dragPresentation = presentation
         replaceItems(buildNoteBoardItems(notes))
         if (appearanceChanged) notifyGhost(sourceId)
     }
 
     /** Keep the preview in place while the repository saves; the ghost becomes a normal card. */
     fun acceptDragPreview() {
-        val oldGhost = ghostId
-        ghostId = null
-        ghostValid = false
+        val oldGhost = ghost?.sourceId
+        dragPresentation = DragPresentation.Saving
         oldGhost?.let(::notifyGhost)
     }
 
     fun finishDragPreview(original: List<NoteEntity>? = null, savedNotes: List<NoteEntity>? = null) {
-        if (!previewActive) return
+        if (dragPresentation == null) return
         // Room may emit its new list just after the save returns. Avoid jumping to the old order.
         if (savedNotes != null && original == committedNotes) committedNotes = savedNotes
-        previewActive = false
-        val oldGhost = ghostId
-        ghostId = null
-        ghostValid = false
+        val oldGhost = ghost?.sourceId
+        dragPresentation = null
         replaceItems(buildNoteBoardItems(committedNotes))
         oldGhost?.let(::notifyGhost)
     }
@@ -310,6 +330,8 @@ class NoteCardAdapter(
     fun isHeader(position: Int): Boolean = items.getOrNull(position) is NoteBoardItem.Header
 
     fun itemAt(position: Int): NoteBoardItem? = items.getOrNull(position)
+
+    fun groupSlotAt(position: Int): Int? = items.groupSlotAt(position)
 
     fun groupFor(note: NoteEntity): List<NoteEntity> =
         committedNotes.filter { it.favorite == note.favorite }
