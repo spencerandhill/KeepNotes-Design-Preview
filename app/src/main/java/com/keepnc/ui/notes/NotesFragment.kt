@@ -1,12 +1,7 @@
 package com.keepnc.ui.notes
 
 import android.os.Bundle
-import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
-import android.content.res.Configuration
 import android.widget.LinearLayout
-import android.widget.ScrollView
-import com.google.android.material.radiobutton.MaterialRadioButton
 import com.keepnc.data.settings.CardAccent
 import com.keepnc.data.settings.NoteColorMetadata
 import android.view.LayoutInflater
@@ -39,6 +34,7 @@ import com.google.android.material.snackbar.Snackbar
 import com.keepnc.R
 import com.keepnc.data.settings.SettingsStorage
 import com.keepnc.databinding.FragmentNotesBinding
+import com.keepnc.ui.showNoteAccentPicker
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -515,52 +511,11 @@ class NotesFragment : Fragment() {
     private fun showAccentDialog() {
         val ids = viewModel.selectedNoteIds.value.toSet()
         if (ids.isEmpty()) return
-        val context = requireContext()
-        val density = resources.displayMetrics.density
-        fun dp(value: Int) = (value * density + 0.5f).toInt()
-        val dark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
-        val list = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(4), dp(20), dp(4))
-        }
         val selected = ids.map { id ->
             adapter.noteForId(id)?.let { NoteColorMetadata.accent(it.content) }
                 ?: CardAccent.DEFAULT
         }.distinct().singleOrNull()
-        val scroll = ScrollView(context).apply { addView(list) }
-        val dialog = MaterialAlertDialogBuilder(context)
-            .setTitle(R.string.card_accent_sync_title)
-            .setView(scroll)
-            .setNegativeButton(R.string.cancel, null)
-            .create()
-        CardAccent.entries.forEach { accent ->
-            val backgroundColor = if (accent == CardAccent.DEFAULT)
-                com.google.android.material.color.MaterialColors.getColor(binding.root, com.google.android.material.R.attr.colorSurface)
-                else Color.parseColor(if (dark) accent.darkHex else accent.lightHex)
-            val foreground = if (accent == CardAccent.DEFAULT)
-                com.google.android.material.color.MaterialColors.getColor(binding.root, com.google.android.material.R.attr.colorOnSurface)
-                else Color.parseColor(CardAccent.customForegroundHex(dark))
-            val option = MaterialRadioButton(context).apply {
-                text = getString(accent.labelRes)
-                setTextColor(foreground)
-                buttonTintList = android.content.res.ColorStateList.valueOf(foreground)
-                isChecked = accent == selected
-                minHeight = dp(48)
-                setPadding(dp(12), dp(4), dp(12), dp(4))
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(12).toFloat()
-                    setColor(backgroundColor)
-                }
-                setOnClickListener {
-                    dialog.dismiss()
-                    applySyncedAccent(ids, accent)
-                }
-            }
-            list.addView(option, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
-        }
-        dialog.show()
+        showNoteAccentPicker(binding.root, selected) { accent -> applySyncedAccent(ids, accent) }
     }
 
     private fun applySyncedAccent(ids: Set<Long>, accent: CardAccent) {

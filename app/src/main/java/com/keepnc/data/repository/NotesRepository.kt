@@ -129,12 +129,13 @@ class NotesRepository @Inject constructor(
         title: String,
         content: String,
         category: String,
-        favorite: Boolean
+        favorite: Boolean,
+        accent: CardAccent = CardAccent.DEFAULT
     ): Long = withContext(ioDispatcher) {
         val now = System.currentTimeMillis()
         val entity = NoteEntity(
             title = title,
-            content = NoteColorMetadata.create(content, now, "android"),
+            content = NoteColorMetadata.create(content, now, "android", accent),
             category = category,
             favorite = favorite,
             modified = now / 1000,
@@ -382,11 +383,10 @@ class NotesRepository @Inject constructor(
     }
 
     private suspend fun createOnServer(note: NoteEntity) {
-        val content = NoteColorMetadata.renameV3(note.content) ?: note.content
         val dto = notesApi.createNote(
-            NoteCreateRequest(note.title, content, note.category, note.favorite, note.modified.takeIf { it > 0 })
+            NoteCreateRequest(note.title, note.content, note.category, note.favorite, note.modified.takeIf { it > 0 })
         )
-        reconcilePushedNote(pushedSnapshot = note, dto = dto, wasCreatedOnServer = true, sentContent = content)
+        reconcilePushedNote(pushedSnapshot = note, dto = dto, wasCreatedOnServer = true, sentContent = note.content)
     }
 
     /** Preserve metadata from concurrent clients even when sending a full local text edit. */
@@ -479,8 +479,7 @@ class NotesRepository @Inject constructor(
         if (summary.modified != null && summary.modified != local.modified) return true
         if (summary.title != null && summary.title != local.title) return true
         if (summary.category != null && summary.category != local.category) return true
-        // Temporary transition: even an unchanged cached v3 needs the header renamed.
-        return !summary.readonly && NoteColorMetadata.renameV3(local.content) != null
+        return false
     }
 
     private suspend fun primaryNote(serverId: Long): NoteEntity? {
@@ -500,16 +499,12 @@ class NotesRepository @Inject constructor(
         }
     }
 
-    private suspend fun applyRemoteDocument(document: NoteDto) {
-        checkRemoteDocument(document, document.id)
+    private suspend fun applyRemoteDocument(dto: NoteDto) {
+        checkRemoteDocument(dto, dto.id)
         // Re-read after the network request: a local edit/delete may have happened in the meantime.
-        val before = primaryNote(document.id)
-        if (before != null && before.syncStatus != SyncStatus.SYNCED) return
-        val dto = renameV3Header(document)
-        checkRemoteDocument(dto, document.id)
-        val primary = primaryNote(document.id)
+        val primary = primaryNote(dto.id)
         if (primary == null) {
-            if (before == null) noteDao.insert(dto.toEntity())
+            noteDao.insert(dto.toEntity())
         } else if (primary.syncStatus == SyncStatus.SYNCED) {
             val updated = primary.copy(
                 title = dto.title.orEmpty(), content = checkNotNull(dto.content),
@@ -531,25 +526,6 @@ class NotesRepository @Inject constructor(
             it.syncStatus == SyncStatus.SYNCED && it.serverId !in present
         }.map { it.id }
         for (batch in removed.chunked(500)) noteDao.deleteSyncedByIds(batch)
-    }
-
-    /** Temporary v3 -> v1 header-only rename. */
-    private suspend fun renameV3Header(dto: NoteDto): NoteDto {
-        val content = dto.content?.let(NoteColorMetadata::renameV3) ?: return dto
-        val etag = dto.etag?.takeIf { it.isNotBlank() } ?: return dto
-        if (dto.readonly) return dto
-        val local = noteDao.getNoteByServerId(dto.id)
-        if (local != null && local.syncStatus != SyncStatus.SYNCED) return dto
-        return try {
-            val saved = notesApi.updateNoteContent(dto.id, httpEtag(etag), NoteContentUpdateRequest(content, dto.modified))
-            check(!saved.error && saved.id == dto.id && saved.content == content) { "Server did not retain the renamed header" }
-            saved
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            Log.w(tag, "Header rename will retry for note ${dto.id}: ${failure.message}")
-            dto
-        }
     }
 
     // Notes returns a bare ETag in JSON, but HTTP If-Match uses the quoted entity-tag.

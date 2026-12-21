@@ -14,7 +14,8 @@ data class NoteDraft(
     val content: String,
     val category: String,
     val isFavorite: Boolean,
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val accentKey: String? = null
 )
 
 /**
@@ -56,6 +57,7 @@ open class DraftStorage {
             .putString("${key}_category", draft.category)
             .putBoolean("${key}_favorite", draft.isFavorite)
             .putLong("${key}_timestamp", draft.timestamp)
+            .putString("${key}_accent", draft.accentKey)
             .apply()
     }
 
@@ -71,7 +73,8 @@ open class DraftStorage {
             content = content,
             category = category,
             isFavorite = favorite,
-            timestamp = timestamp
+            timestamp = timestamp,
+            accentKey = prefs.getString("${key}_accent", null)
         )
     }
 
@@ -83,6 +86,7 @@ open class DraftStorage {
             .remove("${key}_category")
             .remove("${key}_favorite")
             .remove("${key}_timestamp")
+            .remove("${key}_accent")
             .apply()
     }
 

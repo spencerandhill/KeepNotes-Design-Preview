@@ -3,6 +3,12 @@
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
     <item
+        android:id="@id/action_card_accent"
+        android:title="@string/action_card_accent"
+        android:icon="@drawable/ic_palette"
+        app:showAsAction="always" />
+
+    <item
         android:id="@+id/action_save"
         android:title="@string/action_save"
         android:icon="@drawable/ic_save"

@@ -1,10 +1,9 @@
 package com.keepnc.data.settings
 
-/** One reserved, leading HTML comment. v3 is a temporary read alias for v1. */
+/** One reserved, leading V1 HTML comment. */
 object NoteColorMetadata {
     private const val OPEN = "<!-- ncnotes:metadata v1"
-    private const val OLD_OPEN = "<!-- ncnotes:metadata v3"
-    private val header = Regex("\\A<!-- ncnotes:metadata v[13]\\r?\\n([\\s\\S]*?)\\r?\\n-->(?:\\r?\\n){2}")
+    private val header = Regex("\\A<!-- ncnotes:metadata v1\\r?\\n([\\s\\S]*?)\\r?\\n-->(?:\\r?\\n){2}")
     private val colorKey = Regex("[a-z0-9_-]{1,32}")
     private val fieldKey = Regex("[a-z][a-z0-9-]{0,63}")
     private val fields = setOf("created-by", "created-at", "modified-at", "reordered-at", "color", "color-at", "order-other", "order-favorite")
@@ -47,12 +46,6 @@ object NoteColorMetadata {
         return Parts(content, null)
     }
 
-    /** Temporary, byte-preserving rename. Nothing else is changed or initialized here. */
-    internal fun renameV3(content: String): String? =
-        if (content.startsWith(OLD_OPEN) && split(content).metadata != null)
-            OPEN + content.substring(OLD_OPEN.length)
-        else null
-
     /** Fill available API dates only when a document is actively being changed. */
     internal fun metadata(parts: Parts, modified: Long? = null, created: Long? = null): DocumentMetadata? {
         if (parts.unsupported) return null
@@ -78,10 +71,12 @@ object NoteColorMetadata {
         append("-->\n\n").append(body)
     }
 
-    internal fun create(content: String, now: Long, origin: String): String {
+    internal fun create(content: String, now: Long, origin: String, accent: CardAccent = CardAccent.DEFAULT): String {
         val parts = split(content)
         val meta = metadata(parts) ?: return content
-        return write(parts.body, meta.copy(createdBy = origin, createdAt = now, modifiedAt = now))
+        val color = accent.key.takeUnless { accent == CardAccent.DEFAULT }
+        return write(parts.body, meta.copy(createdBy = origin, createdAt = now, modifiedAt = now,
+            color = color ?: meta.color, colorAt = if (color != null) now else meta.colorAt))
     }
 
     fun accent(content: String): CardAccent = CardAccent.fromKey(split(content).key)

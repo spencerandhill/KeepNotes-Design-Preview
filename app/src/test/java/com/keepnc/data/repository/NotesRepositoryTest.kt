@@ -484,35 +484,20 @@ class NotesRepositoryTest {
     }
 
     @Test
-    fun `sync renames only valid v3 headers with conditional writes and leaves raw notes alone`() = runTest(testDispatcher) {
+    fun `sync never rewrites documents solely due to their metadata format`() = runTest(testDispatcher) {
         val current = NoteColorMetadata.create("Body\r\n", 10000L, "web")
-        val v3 = current.replaceFirst("metadata v1", "metadata v3")
-        fakeApi.remoteNotes.add(NoteDto(id = 99L, content = v3, modified = 20L, etag = "a"))
-        fakeApi.remoteNotes.add(NoteDto(id = 100L, content = v3, modified = 20L, etag = "b", readonly = true))
-        fakeApi.remoteNotes.add(NoteDto(id = 101L, content = "Unmanaged", modified = 20L, etag = "c", created = 10L))
-        fakeApi.remoteNotes.add(NoteDto(id = 102L, content = current, modified = 20L, etag = "d"))
+        val old = current.replaceFirst("metadata v1", "metadata v3")
+        val bodies = listOf(old, "Unmanaged", current)
+        for ((i, body) in bodies.withIndex()) {
+            fakeApi.remoteNotes.add(NoteDto(id = 100L + i, content = body, modified = 20L, etag = "e$i"))
+        }
         assertTrue(repository.syncWithServer().isSuccess)
-        assertEquals(current, fakeApi.remoteNotes.first { it.id == 99L }.content)
-        assertEquals(20L, fakeApi.remoteNotes.first { it.id == 99L }.modified)
-        assertEquals(v3, fakeApi.remoteNotes.first { it.id == 100L }.content)
-        assertEquals("Unmanaged", fakeApi.remoteNotes.first { it.id == 101L }.content)
-        assertEquals("d", fakeApi.remoteNotes.first { it.id == 102L }.etag)
+        assertEquals(bodies, fakeApi.remoteNotes.map { it.content })
+        assertEquals(bodies, fakeDao.notes.values.sortedBy { it.serverId }.map { it.content })
+        assertTrue(fakeApi.writtenIds.isEmpty())
         assertTrue(repository.syncWithServer().isSuccess)
-        assertEquals(current, fakeApi.remoteNotes.first { it.id == 99L }.content)
-        assertEquals("c", fakeApi.remoteNotes.first { it.id == 101L }.etag)
-    }
-
-    @Test
-    fun `failed header rename is retried and does not lose text`() = runTest(testDispatcher) {
-        val current = NoteColorMetadata.create("Body", 10000L, "web")
-        val v3 = current.replaceFirst("metadata v1", "metadata v3")
-        fakeApi.remoteNotes.add(NoteDto(id = 99L, content = v3, modified = 20L, etag = "a"))
-        fakeApi.rejectColorUpdate = true
-        assertTrue(repository.syncWithServer().isSuccess)
-        assertEquals(v3, fakeApi.remoteNotes.single().content)
-        fakeApi.rejectColorUpdate = false
-        assertTrue(repository.syncWithServer().isSuccess)
-        assertEquals(current, fakeApi.remoteNotes.single().content)
+        assertTrue(fakeApi.downloadedIds.isEmpty())
+        assertTrue(fakeApi.writtenIds.isEmpty())
     }
 
     @Test
@@ -552,27 +537,6 @@ class NotesRepositoryTest {
         fakeApi.downloadedIds.clear()
         assertTrue(repository.syncWithServer().isSuccess)
         assertTrue(fakeApi.downloadedIds.isEmpty())
-    }
-
-    @Test
-    fun `unchanged valid v3 header is renamed once while readonly and raw files are not downloaded`() = runTest(testDispatcher) {
-        val current = NoteColorMetadata.create("Text", 10000L, "web")
-        val v3 = current.replaceFirst("metadata v1", "metadata v3")
-        val bodies = listOf(v3, v3, "Raw", current)
-        for ((i, body) in bodies.withIndex()) {
-            val serverId = 100L + i
-            fakeDao.notes[1L + i] = NoteEntity(id = 1L + i, serverId = serverId, content = body, modified = 10,
-                etag = "e$i", syncStatus = SyncStatus.SYNCED)
-            fakeApi.remoteNotes.add(NoteDto(id = serverId, content = body, modified = 10, etag = "e$i", readonly = i == 1))
-        }
-        assertTrue(repository.syncWithServer().isSuccess)
-        assertEquals(listOf(100L), fakeApi.downloadedIds)
-        assertEquals(listOf(100L), fakeApi.writtenIds)
-        assertEquals(current, fakeApi.remoteNotes.first().content)
-        fakeApi.downloadedIds.clear()
-        assertTrue(repository.syncWithServer().isSuccess)
-        assertTrue(fakeApi.downloadedIds.isEmpty())
-        assertEquals(listOf(100L), fakeApi.writtenIds)
     }
 
     @Test

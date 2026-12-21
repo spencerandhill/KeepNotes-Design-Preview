@@ -37,8 +37,10 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import com.keepnc.R
 import com.keepnc.data.settings.SettingsStorage
+import com.keepnc.data.settings.CardAccent
 import com.keepnc.databinding.FragmentEditorBinding
 import com.keepnc.ui.MarkwonFactory
+import com.keepnc.ui.showNoteAccentPicker
 import com.keepnc.ui.editor.checklist.ChecklistAdapter
 import com.keepnc.ui.editor.checklist.ChecklistItem
 import com.keepnc.ui.editor.checklist.ChecklistItemTouchCallback
@@ -171,11 +173,17 @@ class EditorFragment : Fragment() {
                     false
                 }
                 menu.findItem(R.id.action_save)?.isVisible = showSave
+                menu.findItem(R.id.action_card_accent)?.isEnabled =
+                    fieldsPopulated && viewModel.uiState.value == EditorUiState.Editing && !isExitingEditor
             }
 
             override fun onMenuItemSelected(menuItem: MenuItem): Boolean = when (menuItem.itemId) {
                 android.R.id.home -> {
                     handleExitAttempt()
+                    true
+                }
+                R.id.action_card_accent -> {
+                    showNoteAccentPicker(binding.root, viewModel.accent, ::applyNoteAccent)
                     true
                 }
                 R.id.action_save -> {
@@ -185,6 +193,25 @@ class EditorFragment : Fragment() {
                 else -> false
             }
         }, viewLifecycleOwner, Lifecycle.State.RESUMED)
+    }
+
+    /** A color change never saves or discards unsaved editor text. */
+    private fun applyNoteAccent(accent: CardAccent) {
+        val progress = MaterialAlertDialogBuilder(requireContext())
+            .setMessage(R.string.card_accent_sync_progress)
+            .setCancelable(false)
+            .create()
+        progress.show()
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                if (!viewModel.setAccent(accent) && _binding != null) {
+                    Snackbar.make(binding.root, getString(R.string.card_accent_sync_failed, 1),
+                        Snackbar.LENGTH_LONG).show()
+                }
+            } finally {
+                progress.dismiss()
+            }
+        }
     }
 
     /** Saves the note locally and triggers server sync without closing the editor. */

@@ -6,6 +6,8 @@ import com.keepnc.data.local.DraftStorage
 import com.keepnc.data.local.NoteDraft
 import com.keepnc.data.repository.NotesRepository
 import com.keepnc.data.settings.NoteColorMetadata
+import com.keepnc.data.settings.CardAccent
+import kotlinx.coroutines.CancellationException
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -48,6 +50,8 @@ class EditorViewModel @Inject constructor(
     val content = MutableStateFlow("")
     val category = MutableStateFlow("")
     val isFavorite = MutableStateFlow(false)
+    var accent: CardAccent = CardAccent.DEFAULT
+        private set
 
     /** Emits true when a previously unsaved draft was restored on editor open. */
     val hasRestoredDraft = MutableStateFlow(false)
@@ -80,6 +84,7 @@ class EditorViewModel @Inject constructor(
             baselineContent = ""
             initialCategory = ""
             initialFavorite = false
+            accent = CardAccent.DEFAULT
 
             val draft = draftStorage.getDraft(null)
             if (draft != null && (draft.title.isNotBlank() || draft.content.isNotBlank())) {
@@ -87,6 +92,7 @@ class EditorViewModel @Inject constructor(
                 content.value = draft.content
                 category.value = draft.category
                 isFavorite.value = draft.isFavorite
+                accent = CardAccent.fromKey(draft.accentKey)
                 hasRestoredDraft.value = true
             } else {
                 title.value = ""
@@ -104,6 +110,7 @@ class EditorViewModel @Inject constructor(
                 val note = repository.getNoteById(id)
                 if (note != null) {
                     noteId = note.id
+                    accent = NoteColorMetadata.accent(note.content)
 
                     val visibleContent = NoteColorMetadata.split(note.content).body
                     val titleTrimmed = note.title.trim()
@@ -158,6 +165,28 @@ class EditorViewModel @Inject constructor(
             } catch (e: Exception) {
                 _uiState.value = EditorUiState.Error(message = e.message)
             }
+        }
+    }
+
+    /**
+     * Existing notes persist a metadata-only change immediately, independent of unsaved text.
+     * A new note stores the chosen color when it is first created.
+     */
+    suspend fun setAccent(selected: CardAccent): Boolean = saveMutex.withLock {
+        val id = noteId
+        if (id == null) {
+            accent = selected
+            return@withLock true
+        }
+        try {
+            if (!repository.setCardAccent(id, selected)) return@withLock false
+            accent = selected
+            repository.triggerBackgroundSync()
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -226,7 +255,7 @@ class EditorViewModel @Inject constructor(
                 try {
                     val currentId = noteId
                     val savedId = if (currentId == null) {
-                        val newId = repository.createNote(titleText, contentText, categoryText, favorite)
+                        val newId = repository.createNote(titleText, contentText, categoryText, favorite, accent)
                         noteId = newId
                         newId
                     } else {
@@ -272,7 +301,8 @@ class EditorViewModel @Inject constructor(
                 title = titleText,
                 content = contentText,
                 category = categoryText,
-                isFavorite = favorite
+                isFavorite = favorite,
+                accentKey = if (noteId == null) accent.key else null
             )
         )
     }
@@ -289,6 +319,7 @@ class EditorViewModel @Inject constructor(
         baselineContent = normalizeLineEndings(initialContent)
         category.value = initialCategory
         isFavorite.value = initialFavorite
+        if (noteId == null) accent = CardAccent.DEFAULT
     }
 
     /**
@@ -315,7 +346,7 @@ class EditorViewModel @Inject constructor(
                 try {
                     val currentId = noteId
                     val savedId = if (currentId == null) {
-                        val newId = repository.createNote(titleText, contentText, categoryText, favorite)
+                        val newId = repository.createNote(titleText, contentText, categoryText, favorite, accent)
                         noteId = newId
                         newId
                     } else {

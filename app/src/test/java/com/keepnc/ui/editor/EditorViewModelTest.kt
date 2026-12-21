@@ -14,6 +14,8 @@ import com.keepnc.data.remote.dto.NotesSettingsDto
 import com.keepnc.data.remote.dto.NoteUpdateRequest
 import com.keepnc.data.repository.NotesRepository
 import com.keepnc.data.settings.SettingsStorage
+import com.keepnc.data.settings.CardAccent
+import com.keepnc.data.settings.NoteColorMetadata
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -67,6 +69,69 @@ class EditorViewModelTest {
     @After
     fun tearDown() {
         Dispatchers.resetMain()
+    }
+
+    @Test
+    fun `editor changes color alone without saving draft text or touching modification date`() = runTest {
+        val note = NoteEntity(id = 1L, serverId = 101L, title = "Title",
+            content = NoteColorMetadata.create("Original", 10000L, "web", CardAccent.SAGE),
+            category = "Work", favorite = true, modified = 10L, syncStatus = SyncStatus.SYNCED)
+        fakeDao.notes[note.id] = note
+        viewModel.loadNote(note.id)
+        advanceUntilIdle()
+        assertEquals(CardAccent.SAGE, viewModel.accent)
+        viewModel.saveDraft("Draft title", "Draft text", "Work", true)
+        assertTrue(viewModel.setAccent(CardAccent.SKY))
+        val saved = fakeDao.notes[note.id]!!
+        assertEquals(CardAccent.SKY, viewModel.accent)
+        assertEquals(CardAccent.SKY, NoteColorMetadata.accent(saved.content))
+        assertEquals("Original", NoteColorMetadata.split(saved.content).body)
+        assertEquals(note.modified, saved.modified)
+        assertEquals(note.title, saved.title)
+        assertEquals(note.category, saved.category)
+        assertEquals(note.favorite, saved.favorite)
+        assertEquals(SyncStatus.COLOR_DIRTY, saved.syncStatus)
+        assertEquals("Draft text", fakeDraftStorage.getDraft(note.id)?.content)
+        assertFalse(viewModel.hasChanges(note.title, "Original", note.category, note.favorite))
+        advanceUntilIdle()
+        val reopened = EditorViewModel(repository, fakeDraftStorage)
+        reopened.loadNote(note.id)
+        advanceUntilIdle()
+        assertEquals(CardAccent.SKY, reopened.accent)
+        assertEquals("Draft text", reopened.content.value)
+        assertTrue(reopened.setAccent(CardAccent.DEFAULT))
+        assertEquals(CardAccent.DEFAULT, NoteColorMetadata.accent(fakeDao.notes[note.id]!!.content))
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `new note can choose a color before saving and restore it from a draft`() = runTest {
+        viewModel.loadNote(null)
+        assertTrue(viewModel.setAccent(CardAccent.ROSE))
+        assertTrue(fakeDao.notes.isEmpty())
+        viewModel.saveDraft("Title", "New text", "", false)
+        val reopened = EditorViewModel(repository, fakeDraftStorage)
+        reopened.loadNote(null)
+        assertEquals(CardAccent.ROSE, reopened.accent)
+        reopened.saveNote("Title", "New text", "", false)
+        advanceUntilIdle()
+        val created = fakeDao.notes.values.single()
+        assertEquals(CardAccent.ROSE, NoteColorMetadata.accent(created.content))
+        assertEquals("New text", NoteColorMetadata.split(created.content).body)
+        assertEquals("android", NoteColorMetadata.split(created.content).metadata?.createdBy)
+    }
+
+    @Test
+    fun `editor refuses color change on an unsupported metadata header`() = runTest {
+        val body = "<!-- ncnotes:metadata v99\nfuture=value\n-->\n\nText"
+        val note = NoteEntity(id = 1L, serverId = 101L, title = "Title", content = body,
+            syncStatus = SyncStatus.SYNCED)
+        fakeDao.notes[note.id] = note
+        viewModel.loadNote(note.id)
+        advanceUntilIdle()
+        assertFalse(viewModel.setAccent(CardAccent.SAGE))
+        assertEquals(body, fakeDao.notes[note.id]?.content)
+        assertEquals(CardAccent.DEFAULT, viewModel.accent)
     }
 
     @Test

@@ -116,3 +116,11 @@ order-favorite=auto
 - Bei Fehlern/fehlenden Inhalten bleibt der Cache erhalten. Eine unvollständige oder ungültige Inventarliste wird nicht als Löschung interpretiert; DELETE-Abgleich erst nach erfolgreichem Abruf. Lokale DIRTY-/PENDING_DELETE-Änderungen werden nicht durch einen asynchronen Download überschrieben. Atomare Room-Updates; keine Datenbank-Schemaänderung.
 - ETag-Werte aus dem JSON werden als korrekt zitierte HTTP-If-Match-Header gesendet, wie Nextcloud Notes sie erwartet. Keine überflüssige Settings-Abfrage pro einzelner Metadatenänderung.
 - Tests zählen vollständige Abrufe, Einzelabrufe und Schreibzugriffe; prüfen gleiche mtime mit neuem ETag, Neu-/Löschfälle, v3-Header, fehlende ETags, ungültige Antworten, parallele lokale Bearbeitung.
+
+
+## 0.14 — Farbwahl im Notizeditor, nur V1
+
+- Das Paletten-Symbol oben in einer geöffneten Notiz öffnet dieselbe Farbwahl wie die Mehrfachauswahl der Übersicht (Vorschau, Textbearbeitung und Checkliste).
+- Bei vorhandenen Notizen speichert die Farbwahl ausschließlich die Metadaten; ungespeicherte Titel-/Textentwürfe bleiben unberührt. Offline bleibt die Farbe zur Synchronisation vorgemerkt. Neue Notizen können ihre Farbe vor dem ersten Speichern wählen; ein wiederhergestellter Entwurf enthält die Farbe.
+- Nur das führende Markdown-Metadatenformat V1 wird gelesen und geschrieben. Die einmalige V3-Umbenennung und der Lesealias sind entfernt. Nicht versehentlich aktualisierte V3-Dateien werden nicht mehr automatisch angepasst. Der inkrementelle ETag-Abgleich bleibt erhalten.
+- Regressionstests prüfen die Farbwahl an bestehenden Notizen, das Beibehalten von Entwürfen und Änderungsdatum, das Zurücksetzen, neue Notizen und das Ablehnen unbekannter Formate.

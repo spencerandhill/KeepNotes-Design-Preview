@@ -31,24 +31,23 @@ class NoteColorMetadataTest {
         val text = "Text\n\n<!-- ncnotes:color=sage -->\n\n<!-- ncnotes:order=v1:o:1:11,12,13 -->"
         assertEquals(text, NoteColorMetadata.split(text).body)
         assertNull(NoteColorMetadata.split(text).metadata)
-        assertNull(NoteColorMetadata.renameV3(text))
         assertEquals(text, NoteColorMetadata.withAccent(text, CardAccent.DEFAULT))
         val colored = NoteColorMetadata.withAccent(text, CardAccent.SKY, now)!!
         assertEquals(text, NoteColorMetadata.split(colored).body)
         assertEquals(now, NoteColorMetadata.split(colored).metadata?.modifiedAt)
     }
 
-    @Test fun `temporary rename changes only the leading version marker`() {
-        val current = NoteColorMetadata.create("Text\r\n\r\n<!-- ncnotes:metadata v3 -->", now, "web")
-            .replace("color=default", "color=sage").replace("\n-->", "\ncreated-date=2020-03-19\n-->")
-        val v3 = current.replaceFirst("metadata v1", "metadata v3")
-        assertEquals(NoteColorMetadata.split(current), NoteColorMetadata.split(v3))
-        assertEquals(current, NoteColorMetadata.renameV3(v3))
-        assertNull(NoteColorMetadata.renameV3(current))
-        assertNull(NoteColorMetadata.renameV3("<!-- ncnotes:metadata v3\ninvalid\n-->\n\nNote"))
-        val edited = NoteColorMetadata.preserveForEdit(v3, "Changed", now + 1)
+    @Test fun `only V1 metadata is supported and old headers are not changed`() {
+        val current = NoteColorMetadata.create("Text", now, "web", CardAccent.SAGE)
+            .replace("\n-->", "\ncreated-date=2020-03-19\n-->")
+        val edited = NoteColorMetadata.preserveForEdit(current, "Changed", now + 1)
         assertTrue(edited.startsWith("<!-- ncnotes:metadata v1\n"))
         assertEquals("2020-03-19", NoteColorMetadata.split(edited).metadata?.extra?.get("created-date"))
+        assertEquals(CardAccent.SAGE, NoteColorMetadata.accent(edited))
+        val old = current.replaceFirst("metadata v1", "metadata v3")
+        assertTrue(NoteColorMetadata.split(old).unsupported)
+        assertEquals(old, NoteColorMetadata.split(old).body)
+        assertNull(NoteColorMetadata.withAccent(old, CardAccent.SKY))
     }
 
     @Test fun `both independent order records keep their timestamps and reset writes a tombstone`() {
@@ -84,7 +83,6 @@ class NoteColorMetadataTest {
 
     @Test fun `unknown versions are not silently replaced`() {
         val content = "<!-- ncnotes:metadata v99\nfuture=value\n-->\n\nNote"
-        assertNull(NoteColorMetadata.renameV3(content))
         assertNull(NoteColorMetadata.withPlacement(content, false, BoardPlacement(false, 0, orderedAt = now)))
     }
 }
