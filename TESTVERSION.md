@@ -107,3 +107,12 @@ order-favorite=auto
 - Die alte Bestandsmigration, YAML-Datumserkennung und ID-Snapshots wurden entfernt. Dateien ohne Header bleiben beim reinen Lesen und Synchronisieren unverändert; App-Erstellung und tatsächliche Text-/Farb-/Positionsänderungen schreiben v1. Frühere Endkommentare gelten als normaler Markdown-Inhalt. Bereits vorhandene zusätzliche Felder wie created-date bleiben bei Bearbeitung erhalten.
 - Wenn alle Geräte aktualisiert und synchronisiert wurden, kann die eng begrenzte v3-Umbenennung samt Lesealias wieder entfernt werden.
 - Die Textkonfliktstrategie bleibt unverändert. Ein Three-Way-Merge wird getrennt geplant.
+
+
+## 0.13 — inkrementelle Synchronisation anhand der Nextcloud-ETags
+
+- Beim ersten Abgleich einer leeren lokalen Datenbank: ein gebündelter Komplettabruf. Bei vorhandenem Notizbestand: GET /notes?exclude=content mit vollständiger ID-/ETag-Liste; nur neue oder abweichende Dokumente werden vollständig geladen (bis zu sechs parallele Einzelabrufe). Ein fehlender ETag erfordert vorsichtshalber den erneuten Abruf der betreffenden Notiz. Es wird nicht nach Markdown-Zeitstempeln oder Datei-mtime allein gefiltert.
+- Die alte v3-Umbenennung bleibt vorübergehend aktiv. Auch ein unveränderter, lokal bekannter v3-Header wird zur Umbenennung einmal geladen, sofern die Datei schreibbar ist. Kein erneuter Schreib-/Downloadvorgang für unverändertes v1 oder unverwaltetes Markdown.
+- Bei Fehlern/fehlenden Inhalten bleibt der Cache erhalten. Eine unvollständige oder ungültige Inventarliste wird nicht als Löschung interpretiert; DELETE-Abgleich erst nach erfolgreichem Abruf. Lokale DIRTY-/PENDING_DELETE-Änderungen werden nicht durch einen asynchronen Download überschrieben. Atomare Room-Updates; keine Datenbank-Schemaänderung.
+- ETag-Werte aus dem JSON werden als korrekt zitierte HTTP-If-Match-Header gesendet, wie Nextcloud Notes sie erwartet. Keine überflüssige Settings-Abfrage pro einzelner Metadatenänderung.
+- Tests zählen vollständige Abrufe, Einzelabrufe und Schreibzugriffe; prüfen gleiche mtime mit neuem ETag, Neu-/Löschfälle, v3-Header, fehlende ETags, ungültige Antworten, parallele lokale Bearbeitung.

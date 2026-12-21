@@ -16,7 +16,11 @@ import com.keepnc.data.settings.CardAccent
 import com.keepnc.data.settings.BoardOrdering
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import com.keepnc.data.remote.dto.NoteDto
+import com.keepnc.data.remote.dto.NoteSummaryDto
 import com.keepnc.data.remote.dto.NoteUpdateRequest
 import com.keepnc.data.auth.TokenStorage
 import com.keepnc.data.settings.SettingsStorage
@@ -248,8 +252,8 @@ class NotesRepository @Inject constructor(
     /** Merge only locally changed metadata fields into the full latest remote Markdown. */
     private suspend fun pushMetadataChange(local: NoteEntity) {
         val serverId = local.serverId ?: error("Missing server ID for queued metadata change")
-        notesApi.getSettings()
         val remote = notesApi.getNote(serverId)
+        checkRemoteDocument(remote, serverId)
         val etag = remote.etag?.takeIf { it.isNotBlank() } ?: error("Missing ETag")
         val remoteContent = remote.content ?: error("Server omitted note content")
         check(!remote.readonly) { "Cannot update a read-only note" }
@@ -264,9 +268,10 @@ class NotesRepository @Inject constructor(
         val result = if (updated == remoteContent && (favorite == null || favorite == remote.favorite)) remote else {
             // Always send the full Markdown, including comments. A metadata/favorite change
             // should not turn an otherwise untouched automatic card into a recent note.
-            notesApi.updateNoteContent(serverId, etag, NoteContentUpdateRequest(updated, remote.modified, favorite))
+            notesApi.updateNoteContent(serverId, httpEtag(etag), NoteContentUpdateRequest(updated, remote.modified, favorite))
         }
         check(favorite == null || result.favorite == favorite) { "Server did not preserve the favorite status" }
+        checkRemoteDocument(result, serverId)
         val savedContent = result.content ?: error("Server omitted note content")
         check(NoteColorMetadata.split(savedContent) == NoteColorMetadata.split(updated)) {
             "Server did not preserve the Markdown document"
@@ -310,7 +315,7 @@ class NotesRepository @Inject constructor(
      * Full sync cycle:
      * 1. Push dirty (locally edited) notes to the server
      * 2. Push pending deletes
-     * 3. Fetch all notes from the server and update local cache
+     * 3. Fetch the server index and download only new/changed notes
      * 4. Delete local notes that were removed on the server
      *
      * Returns [Result.success] on completion, [Result.failure] on any error.
@@ -388,6 +393,7 @@ class NotesRepository @Inject constructor(
     private suspend fun updateOnServer(note: NoteEntity) {
         val serverId = checkNotNull(note.serverId)
         val remote = notesApi.getNote(serverId)
+        checkRemoteDocument(remote, serverId)
         check(!remote.readonly) { "Cannot update a read-only note" }
         val etag = remote.etag?.takeIf { it.isNotBlank() } ?: error("Missing ETag")
         val content = NoteColorMetadata.mergeForSync(
@@ -396,7 +402,7 @@ class NotesRepository @Inject constructor(
             remoteCreated = MetadataTime.fromSeconds(remote.created)
         ) ?: error("Unsupported Markdown metadata")
         val dto = notesApi.updateNote(serverId,
-            NoteUpdateRequest(note.title, content, note.category, note.favorite, note.modified.takeIf { it > 0 }), etag)
+            NoteUpdateRequest(note.title, content, note.category, note.favorite, note.modified.takeIf { it > 0 }), httpEtag(etag))
         reconcilePushedNote(note, dto, false, sentContent = content)
     }
 
@@ -424,73 +430,130 @@ class NotesRepository @Inject constructor(
         noteDao.deletePureLocalPendingDeletes()
     }
 
+    /** Normal sync reads only the server inventory. A fresh device fetches all bodies in one call. */
     private suspend fun refreshLocalNotes() {
-        Log.d(tag, "Fetching all notes from server...")
-        val serverNotes = renameV3Headers(notesApi.getNotes())
-        Log.d(tag, "Received ${serverNotes.size} notes from server.")
-
-        for (dto in serverNotes) {
-            val matchingNotes = noteDao.getNotesByServerId(dto.id)
-            if (matchingNotes.isNotEmpty()) {
-                // Local deduplication: keep the first note as primary, delete any duplicates
-                val primary = matchingNotes.first()
-                for (duplicate in matchingNotes.drop(1)) {
-                    Log.w(tag, "Removing duplicate local note id=${duplicate.id} for serverId=${dto.id}")
-                    noteDao.deleteById(duplicate.id)
-                }
-
-                if (primary.syncStatus == SyncStatus.SYNCED) {
-                    // Server wins if newer
-                    if (serverIsNewer(dto, primary)) {
-                        noteDao.update(
-                            primary.copy(
-                                title = dto.title ?: "",
-                                content = dto.content ?: "",
-                                category = dto.category ?: "",
-                                favorite = dto.favorite,
-                                etag = dto.etag,
-                                modified = dto.modified
-                            )
-                        )
-                    }
-                }
-                // If local is DIRTY, we already pushed it in Step 1 or will push next time
-            } else {
-                // Note doesn't exist locally: insert it.
-                noteDao.insert(dto.toEntity())
-            }
+        val local = noteDao.getSyncSnapshot().groupBy { checkNotNull(it.serverId) }
+        if (local.isEmpty()) {
+            val documents = notesApi.getNotes()
+            validateInventory(documents.map { it.id })
+            for (document in documents) applyRemoteDocument(document)
+            return
         }
 
-        // Step 4: Server-side deletions
-        // Delete local SYNCED notes that no longer exist on the server
-        val serverIds = serverNotes.map { it.id }
-        if (serverIds.isEmpty()) {
-            // Server is completely empty — remove all synced notes
-            noteDao.deleteAllSynced()
-        } else {
-            noteDao.deleteSyncedNotesNotIn(serverIds)
+        val index = notesApi.getNoteIndex()
+        val serverIds = index.map { it.id }
+        validateInventory(serverIds)
+        val changed = mutableListOf<Long>()
+        for (summary in index) {
+            val candidates = local[summary.id].orEmpty()
+            // Deduplicate even when the document itself has not changed. Never delete
+            // an unsent local edit solely because another cache entry has the same ID.
+            val primary = if (candidates.size > 1) primaryNote(summary.id) else candidates.firstOrNull()
+            if (primary == null || (primary.syncStatus == SyncStatus.SYNCED && needsDownload(summary, primary))) {
+                changed.add(summary.id)
+            }
+        }
+        Log.d(tag, "Server index: ${index.size} notes, ${changed.size} bodies to download")
+
+        // Bound concurrency for large external changes; do not download unchanged notes.
+        for (batch in changed.chunked(6)) {
+            val documents = coroutineScope {
+                batch.map { id ->
+                    async { notesApi.getNote(id).also { checkRemoteDocument(it, id) } }
+                }.awaitAll()
+            }
+            for (document in documents) applyRemoteDocument(document)
+        }
+        removeDeletedNotes(serverIds, local.values.flatten())
+    }
+
+    private fun validateInventory(ids: List<Long>) {
+        check(ids.all { it > 0 } && ids.toSet().size == ids.size) { "Invalid server note inventory" }
+    }
+
+    private fun needsDownload(summary: NoteSummaryDto, local: NoteEntity): Boolean {
+        // A missing ETag is not a reliable proof of equality: metadata-only edits can
+        // change the file without changing its mtime. Fetch that note conservatively.
+        if (summary.etag.isNullOrBlank() || local.etag.isNullOrBlank() || summary.etag != local.etag) return true
+        if (summary.favorite != null && summary.favorite != local.favorite) return true
+        if (summary.modified != null && summary.modified != local.modified) return true
+        if (summary.title != null && summary.title != local.title) return true
+        if (summary.category != null && summary.category != local.category) return true
+        // Temporary transition: even an unchanged cached v3 needs the header renamed.
+        return !summary.readonly && NoteColorMetadata.renameV3(local.content) != null
+    }
+
+    private suspend fun primaryNote(serverId: Long): NoteEntity? {
+        val candidates = noteDao.getNotesByServerId(serverId)
+        val primary = candidates.firstOrNull { it.syncStatus != SyncStatus.SYNCED } ?: candidates.firstOrNull()
+        for (duplicate in candidates) {
+            if (duplicate.id != primary?.id && duplicate.syncStatus == SyncStatus.SYNCED) {
+                noteDao.deleteSyncedByIds(listOf(duplicate.id))
+            }
+        }
+        return primary
+    }
+
+    private fun checkRemoteDocument(dto: NoteDto, expectedId: Long) {
+        check(dto.id == expectedId && !dto.error && dto.content != null) {
+            "Server did not return a readable complete note for ID $expectedId"
         }
     }
 
-    /** Temporary v3 -> v1 header-only rename; remove after all devices are updated. */
-    private suspend fun renameV3Headers(serverNotes: List<NoteDto>): List<NoteDto> =
-        serverNotes.map { dto ->
-            val content = dto.content?.let(NoteColorMetadata::renameV3) ?: return@map dto
-            val etag = dto.etag?.takeIf { it.isNotBlank() } ?: return@map dto
-            if (dto.readonly) return@map dto
-            val local = noteDao.getNoteByServerId(dto.id)
-            if (local != null && local.syncStatus != SyncStatus.SYNCED) return@map dto
-            try {
-                val saved = notesApi.updateNoteContent(dto.id, etag, NoteContentUpdateRequest(content, dto.modified))
-                check(saved.content == content) { "Server did not retain the renamed header" }
-                saved
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                Log.w(tag, "Header rename will retry for note ${dto.id}: ${failure.message}")
-                dto
-            }
+    private suspend fun applyRemoteDocument(document: NoteDto) {
+        checkRemoteDocument(document, document.id)
+        // Re-read after the network request: a local edit/delete may have happened in the meantime.
+        val before = primaryNote(document.id)
+        if (before != null && before.syncStatus != SyncStatus.SYNCED) return
+        val dto = renameV3Header(document)
+        checkRemoteDocument(dto, document.id)
+        val primary = primaryNote(document.id)
+        if (primary == null) {
+            if (before == null) noteDao.insert(dto.toEntity())
+        } else if (primary.syncStatus == SyncStatus.SYNCED) {
+            val updated = primary.copy(
+                title = dto.title.orEmpty(), content = checkNotNull(dto.content),
+                category = dto.category.orEmpty(), favorite = dto.favorite,
+                etag = dto.etag, modified = dto.modified
+            )
+            if (updated != primary) noteDao.updateSyncedFromServer(
+                primary.id, dto.id, updated.title, updated.content, updated.category,
+                updated.favorite, updated.etag, updated.modified
+            )
         }
+    }
+
+    private suspend fun removeDeletedNotes(serverIds: List<Long>, local: List<NoteEntity>) {
+        // Compare a complete, validated inventory. Batch local IDs, not the potentially
+        // huge remote ID list, and delete only rows still SYNCED at execution time.
+        val present = serverIds.toHashSet()
+        val removed = local.filter {
+            it.syncStatus == SyncStatus.SYNCED && it.serverId !in present
+        }.map { it.id }
+        for (batch in removed.chunked(500)) noteDao.deleteSyncedByIds(batch)
+    }
+
+    /** Temporary v3 -> v1 header-only rename. */
+    private suspend fun renameV3Header(dto: NoteDto): NoteDto {
+        val content = dto.content?.let(NoteColorMetadata::renameV3) ?: return dto
+        val etag = dto.etag?.takeIf { it.isNotBlank() } ?: return dto
+        if (dto.readonly) return dto
+        val local = noteDao.getNoteByServerId(dto.id)
+        if (local != null && local.syncStatus != SyncStatus.SYNCED) return dto
+        return try {
+            val saved = notesApi.updateNoteContent(dto.id, httpEtag(etag), NoteContentUpdateRequest(content, dto.modified))
+            check(!saved.error && saved.id == dto.id && saved.content == content) { "Server did not retain the renamed header" }
+            saved
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Log.w(tag, "Header rename will retry for note ${dto.id}: ${failure.message}")
+            dto
+        }
+    }
+
+    // Notes returns a bare ETag in JSON, but HTTP If-Match uses the quoted entity-tag.
+    private fun httpEtag(etag: String): String = '"' + etag.trim('"') + '"'
 
     private suspend fun refreshNotesPath() {
         runCatching {
@@ -611,7 +674,7 @@ class NotesRepository @Inject constructor(
                 )
                 resyncRequested.set(true)
             }
-            metadataDiffers(sentContent, dto.content.orEmpty()) || pushedSnapshot.favorite != dto.favorite -> {
+            dto.error || dto.content == null || metadataDiffers(sentContent, dto.content) || pushedSnapshot.favorite != dto.favorite -> {
                 // Keep the full local document queued if the server fails to preserve its markers.
                 noteDao.update(latest.copy(serverId = dto.id, etag = dto.etag, syncStatus = SyncStatus.DIRTY))
                 Log.w(tag, "Markdown metadata or favorite was not preserved by the server")
@@ -642,20 +705,7 @@ class NotesRepository @Inject constructor(
             latest.category != snapshot.category ||
             latest.favorite != snapshot.favorite
 
-    /**
-     * Returns `true` when the server version of a note differs from the local copy.
-     *
-     * Priority:
-     * 1. Both sides have an etag → compare etags (changes for any field edit)
-     * 2. Otherwise → fall back to `modified` timestamp
-     */
-    private fun serverIsNewer(dto: NoteDto, local: NoteEntity): Boolean =
-        dto.favorite != local.favorite ||
-            if (dto.etag != null && local.etag != null) {
-                dto.etag != local.etag
-            } else {
-                dto.modified > local.modified
-            }
+
 }
 
 // ---------------------------------------------------------------------------

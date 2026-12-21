@@ -3,6 +3,7 @@ package com.keepnc.data.remote
 import com.keepnc.data.remote.dto.NoteCreateRequest
 import com.keepnc.data.remote.dto.NoteContentUpdateRequest
 import com.keepnc.data.remote.dto.NoteDto
+import com.keepnc.data.remote.dto.NoteSummaryDto
 import com.keepnc.data.remote.dto.NotesSettingsDto
 import com.keepnc.data.remote.dto.NoteUpdateRequest
 import retrofit2.http.Body
@@ -31,6 +32,10 @@ interface NotesApi {
     /** Fetch all notes. Returns a flat list — no pagination in the API. */
     @GET("notes")
     suspend fun getNotes(): List<NoteDto>
+
+    /** Complete server inventory (no Markdown bodies or pagination). */
+    @GET("notes?exclude=content")
+    suspend fun getNoteIndex(): List<NoteSummaryDto>
 
     /** Fetch a single note by server ID. */
     @GET("notes/{id}")
