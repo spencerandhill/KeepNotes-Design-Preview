@@ -80,7 +80,7 @@ class NotesRepositoryTest {
         fakeDao.notes[3L] = NoteEntity(id = 3L, serverId = 200L, title = "Other Note", content = "Body", syncStatus = SyncStatus.SYNCED)
 
         // Server returns the note with serverId 100 and serverId 200
-        fakeApi.remoteNotes.add(NoteDto(id = 100L, title = "Updated Server Title", content = "Body", modified = note.modified ?: 100L))
+        fakeApi.remoteNotes.add(NoteDto(id = 100L, title = "Updated Server Title", content = "Body", modified = 100L))
         fakeApi.remoteNotes.add(NoteDto(id = 200L, title = "Other Note", content = "Body"))
 
         val result = repository.syncWithServer()
@@ -271,7 +271,7 @@ class NotesRepositoryTest {
         assertEquals(SyncStatus.SYNCED, fakeDao.notes[1L]?.syncStatus)
         assertTrue(repository.setCardAccent(1L, com.keepnc.data.settings.CardAccent.DEFAULT))
         assertTrue(repository.syncWithServer().isSuccess)
-        assertEquals("Latest server text", fakeApi.remoteNotes.single().content)
+        assertMetadata("Latest server text", null, fakeApi.remoteNotes.single().content)
     }
 
     @Test
