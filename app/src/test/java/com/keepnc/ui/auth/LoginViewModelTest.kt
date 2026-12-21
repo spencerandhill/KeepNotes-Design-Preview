@@ -249,6 +249,10 @@ class LoginViewModelTest {
                     favorite = favorite, etag = etag, modified = modified, created = created)
             }
         }
+        override suspend fun rememberCreationDate(id: Long, created: Long) {
+            val current = notes[id] ?: return
+            if (current.created == null) notes[id] = current.copy(created = created)
+        }
         override suspend fun deleteSyncedByIds(ids: List<Long>) {}
         override suspend fun getNotesByServerId(serverId: Long): List<NoteEntity> = notes.values.filter { it.serverId == serverId }
         override suspend fun getNoteByServerId(serverId: Long): NoteEntity? = notes.values.find { it.serverId == serverId }
@@ -256,6 +260,7 @@ class LoginViewModelTest {
         override suspend fun getDirtyNotes(): List<NoteEntity> = notes.values.filter { it.syncStatus == SyncStatus.DIRTY || it.syncStatus.metadataDirty }
         override suspend fun getPendingDeleteNotes(): List<NoteEntity> = notes.values.filter { it.syncStatus == SyncStatus.PENDING_DELETE }
         override suspend fun insert(note: NoteEntity): Long = 1L
+        override suspend fun updateAll(notes: List<NoteEntity>) { notes.forEach { update(it) } }
         override suspend fun update(note: NoteEntity) {}
         override suspend fun delete(note: NoteEntity) {}
         override suspend fun deleteById(id: Long) {}

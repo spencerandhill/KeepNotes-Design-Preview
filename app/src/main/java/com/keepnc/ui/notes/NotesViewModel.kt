@@ -3,9 +3,11 @@ package com.keepnc.ui.notes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.keepnc.data.repository.NotesRepository
+import com.keepnc.data.local.NoteEntity
 import com.keepnc.data.settings.CardAccent
 import com.keepnc.data.settings.BoardOrdering
 import com.keepnc.data.settings.NoteColorMetadata
+import com.keepnc.data.repository.BoardOrderResult
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -47,7 +49,8 @@ class NotesViewModel @Inject constructor(
     @OptIn(ExperimentalCoroutinesApi::class)
     val uiState: StateFlow<NotesUiState> = _filter
         .flatMapLatest { filter ->
-            // Use creation dates for all filters.
+            // Order the full board BEFORE filtering. A category/search must not recalculate
+            // reservations using just a subset of the notes.
             repository.getAllNotes().map { all ->
                 BoardOrdering.sort(all).filter { note ->
                     when (filter) {
@@ -141,6 +144,22 @@ class NotesViewModel @Inject constructor(
         _selectedNoteIds.value = failed
         repository.triggerBackgroundSync()
         return failed
+    }
+
+    suspend fun moveBoardNote(from: Long, to: Long, after: Boolean): BoardOrderResult =
+        repository.moveBoardNote(from, to, after).also { syncBoardChange(it) }
+
+    suspend fun setBoardPosition(id: Long, slot: Int): BoardOrderResult =
+        repository.setBoardPosition(id, slot).also { syncBoardChange(it) }
+
+    suspend fun commitBoardPreview(expectedGroup: List<NoteEntity>, id: Long, slot: Int, now: Long): BoardOrderResult =
+        repository.commitBoardPreview(expectedGroup, id, slot, now).also { syncBoardChange(it) }
+
+    suspend fun resetBoardPosition(id: Long): BoardOrderResult =
+        repository.resetBoardPosition(id).also { syncBoardChange(it) }
+
+    private fun syncBoardChange(result: BoardOrderResult) {
+        if (result == BoardOrderResult.SAVED) repository.triggerBackgroundSync()
     }
 
     /** A note can leave a filtered board immediately when its favorite is removed. */

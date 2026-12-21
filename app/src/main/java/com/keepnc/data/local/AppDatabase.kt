@@ -3,6 +3,8 @@ package com.keepnc.data.local
 import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
  * The single Room database for the app.
@@ -25,19 +27,9 @@ abstract class AppDatabase : RoomDatabase() {
 
     companion object {
         const val DATABASE_NAME = "keepnc_db"
-
-        val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
-            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE notes ADD COLUMN created INTEGER")
-                // Preserve pending color/favorite edits while dropping obsolete local order-only work.
-                db.execSQL("""
-                    UPDATE notes SET syncStatus = CASE syncStatus
-                        WHEN 'ORDER_DIRTY' THEN 'SYNCED'
-                        WHEN 'COLOR_ORDER_DIRTY' THEN 'COLOR_DIRTY'
-                        WHEN 'ORDER_FAVORITE_DIRTY' THEN 'FAVORITE_DIRTY'
-                        WHEN 'COLOR_ORDER_FAVORITE_DIRTY' THEN 'COLOR_FAVORITE_DIRTY'
-                        ELSE syncStatus END
-                """.trimIndent())
             }
         }
     }

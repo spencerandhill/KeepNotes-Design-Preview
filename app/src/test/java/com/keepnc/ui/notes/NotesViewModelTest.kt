@@ -171,6 +171,10 @@ class NotesViewModelTest {
                     favorite = favorite, etag = etag, modified = modified, created = created)
             }
         }
+        override suspend fun rememberCreationDate(id: Long, created: Long) {
+            val current = notes[id] ?: return
+            if (current.created == null) notes[id] = current.copy(created = created)
+        }
         override suspend fun deleteSyncedByIds(ids: List<Long>) {}
         override suspend fun getNotesByServerId(serverId: Long): List<NoteEntity> = notes.values.filter { it.serverId == serverId }
         override suspend fun getNoteByServerId(serverId: Long): NoteEntity? = notes.values.find { it.serverId == serverId }
@@ -182,6 +186,7 @@ class NotesViewModelTest {
             notes[newId] = note.copy(id = newId)
             return newId
         }
+        override suspend fun updateAll(notes: List<NoteEntity>) { notes.forEach { update(it) } }
         override suspend fun update(note: NoteEntity) { notes[note.id] = note }
         override suspend fun delete(note: NoteEntity) { notes.remove(note.id) }
         override suspend fun deleteById(id: Long) { notes.remove(id) }

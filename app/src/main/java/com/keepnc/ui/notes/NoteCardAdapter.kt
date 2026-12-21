@@ -1,6 +1,9 @@
 package com.keepnc.ui.notes
 
+import android.content.ClipData
 import android.content.res.Configuration
+import android.graphics.Canvas
+import android.graphics.Point
 import android.graphics.Color
 import android.graphics.Typeface
 import android.util.TypedValue
@@ -27,7 +30,8 @@ import com.keepnc.ui.MarkwonFactory
 /**
  * RecyclerView adapter for the note card grid.
  *
- * Uses DiffUtil updates to avoid unnecessary card redraws on Room updates.
+ * Uses synchronous DiffUtil updates so a drag preview is applied before it can be committed,
+ * preventing the whole list from flickering on every Room update.
  *
  * Markwon is created once per ViewHolder (via [MarkwonFactory]) and reused for
  * every rebind — creating it per-bind would be wasteful.
@@ -41,11 +45,20 @@ class NoteCardAdapter(
     private val onNoteLongClick: (NoteEntity) -> Boolean,
     private val onFavoriteClick: (NoteEntity) -> Unit,
     var cardFontSize: FontSizePreset = FontSizePreset.DEFAULT,
-    var cardStyle: CardStyle = CardStyle.DEFAULT
+    var cardStyle: CardStyle = CardStyle.DEFAULT,
+    private val canStartDrag: () -> Boolean = { true }
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     private var committedNotes: List<NoteEntity> = emptyList()
     private var items: List<NoteBoardItem> = emptyList()
+    private sealed interface DragPresentation {
+        data class Dragging(val sourceId: Long, val valid: Boolean) : DragPresentation
+        data object Saving : DragPresentation
+    }
+
+    private var dragPresentation: DragPresentation? = null
+    private val ghost get() = dragPresentation as? DragPresentation.Dragging
+
     init { setHasStableIds(true) }
 
     private var pendingFavorites: Map<Long, PendingFavoriteChange> = emptyMap()
@@ -86,6 +99,8 @@ class NoteCardAdapter(
         // One Markwon instance per ViewHolder — created lazily on first bind
         private val markwon by lazy { MarkwonFactory.createForCard(binding.root.context) }
 
+        private var normalStroke = 0
+        private var normalWidth = 0
         private var starForeground = 0
         private var starSecondary = 0
 
@@ -98,6 +113,9 @@ class NoteCardAdapter(
             bindStatus(note)
             applyCardColors(note)
             bindInteractions(note)
+            normalStroke = binding.root.strokeColor
+            normalWidth = binding.root.strokeWidth
+            bindDragAppearance(note)
         }
 
         private fun applyCardStyle() {
@@ -206,9 +224,19 @@ class NoteCardAdapter(
         }
 
         private fun bindInteractions(note: NoteEntity) {
+            val card = binding.root
             binding.root.setOnClickListener { onNoteClick(note) }
-            binding.root.setOnLongClickListener { onNoteLongClick(note) }
-            binding.ivFavorite.setOnLongClickListener { onNoteLongClick(note) }
+            fun onLongPress(): Boolean {
+                if (!canStartDrag()) return onNoteLongClick(note)
+                // Begin the native drag in the original long-press gesture; no persistent sort mode.
+                card.startDragAndDrop(
+                    ClipData.newPlainText("Note position", ""),
+                    BoardDragShadow(card), BoardDragCard(note.id, note.favorite), 0
+                )
+                return true
+            }
+            binding.root.setOnLongClickListener { onLongPress() }
+            binding.ivFavorite.setOnLongClickListener { onLongPress() }
         }
 
         fun bindFavoriteAppearance(note: NoteEntity) {
@@ -227,6 +255,20 @@ class NoteCardAdapter(
             })
         }
 
+        /** A translucent card marks the actual destination (the floating shadow follows the finger). */
+        fun bindDragAppearance(note: NoteEntity) {
+            val card = binding.root
+            val isGhost = note.id == ghost?.sourceId
+            val validTarget = isGhost && ghost?.valid == true
+            binding.cardContent.alpha = if (isGhost) 0.16f else 1f
+            card.strokeColor = if (validTarget)
+                MaterialColors.getColor(card, com.google.android.material.R.attr.colorPrimary)
+            else normalStroke
+            card.strokeWidth = if (validTarget)
+                (3 * card.resources.displayMetrics.density + 0.5f).toInt()
+            else normalWidth
+
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -235,7 +277,39 @@ class NoteCardAdapter(
 
     fun submitNotes(notes: List<NoteEntity>) {
         committedNotes = notes
+        if (dragPresentation == null) replaceItems(buildNoteBoardItems(notes))
+    }
+
+    fun snapshotNotes(): List<NoteEntity> = committedNotes
+
+    fun showDragPreview(notes: List<NoteEntity>, sourceId: Long, valid: Boolean) {
+        val presentation = DragPresentation.Dragging(sourceId, valid)
+        val appearanceChanged = ghost != presentation
+        dragPresentation = presentation
         replaceItems(buildNoteBoardItems(notes))
+        if (appearanceChanged) notifyGhost(sourceId)
+    }
+
+    /** Keep the preview in place while the repository saves; the ghost becomes a normal card. */
+    fun acceptDragPreview() {
+        val oldGhost = ghost?.sourceId
+        dragPresentation = DragPresentation.Saving
+        oldGhost?.let(::notifyGhost)
+    }
+
+    fun finishDragPreview(original: List<NoteEntity>? = null, savedNotes: List<NoteEntity>? = null) {
+        if (dragPresentation == null) return
+        // Room may emit its new list just after the save returns. Avoid jumping to the old order.
+        if (savedNotes != null && original == committedNotes) committedNotes = savedNotes
+        val oldGhost = ghost?.sourceId
+        dragPresentation = null
+        replaceItems(buildNoteBoardItems(committedNotes))
+        oldGhost?.let(::notifyGhost)
+    }
+
+    private fun notifyGhost(id: Long) {
+        val index = items.indexOfFirst { it is NoteBoardItem.Card && it.note.id == id }
+        if (index >= 0) notifyItemChanged(index, DRAG_PAYLOAD)
     }
 
     private fun replaceItems(next: List<NoteBoardItem>) {
@@ -254,6 +328,13 @@ class NoteCardAdapter(
     }
 
     fun isHeader(position: Int): Boolean = items.getOrNull(position) is NoteBoardItem.Header
+
+    fun itemAt(position: Int): NoteBoardItem? = items.getOrNull(position)
+
+    fun groupSlotAt(position: Int): Int? = items.groupSlotAt(position)
+
+    fun groupFor(note: NoteEntity): List<NoteEntity> =
+        committedNotes.filter { it.favorite == note.favorite }
 
     fun noteForId(id: Long): NoteEntity? = committedNotes.firstOrNull { it.id == id }
 
@@ -287,10 +368,31 @@ class NoteCardAdapter(
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int, payloads: MutableList<Any>) {
         val item = items[position]
         if (holder is NoteViewHolder && item is NoteBoardItem.Card &&
-            payloads.isNotEmpty() && payloads.all { it == FAVORITE_PAYLOAD }) {
+            payloads.isNotEmpty() && payloads.all { it == DRAG_PAYLOAD || it == FAVORITE_PAYLOAD }) {
+            if (DRAG_PAYLOAD in payloads) holder.bindDragAppearance(item.note)
             if (FAVORITE_PAYLOAD in payloads) holder.bindFavoriteAppearance(item.note)
         } else {
             super.onBindViewHolder(holder, position, payloads)
+        }
+    }
+
+    /** Smaller floating shadow so the destination and moving neighbors remain visible. */
+    private class BoardDragShadow(private val card: View) : View.DragShadowBuilder(card) {
+        private val scale = 0.84f
+
+        override fun onProvideShadowMetrics(size: Point, touch: Point) {
+            size.set((card.width * scale).toInt().coerceAtLeast(1),
+                (card.height * scale).toInt().coerceAtLeast(1))
+            touch.set(size.x / 2, size.y / 2)
+        }
+
+        override fun onDrawShadow(canvas: Canvas) {
+            canvas.save()
+            canvas.scale(scale, scale)
+            val layer = canvas.saveLayerAlpha(0f, 0f, card.width.toFloat(), card.height.toFloat(), 220)
+            card.draw(canvas)
+            canvas.restoreToCount(layer)
+            canvas.restore()
         }
     }
 
@@ -312,6 +414,7 @@ class NoteCardAdapter(
     }
 
     companion object DiffCallback : DiffUtil.ItemCallback<NoteBoardItem>() {
+        private const val DRAG_PAYLOAD = "board-drag-appearance"
         private const val FAVORITE_PAYLOAD = "board-favorite-preview"
         private const val TYPE_HEADER = 1
         private const val TYPE_NOTE = 2

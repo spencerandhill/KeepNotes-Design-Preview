@@ -178,6 +178,16 @@
     <string name="card_accent_sync_title">Note color (synced via Markdown)</string>
     <string name="card_accent_sync_progress">Saving note colors…</string>
     <string name="card_accent_sync_failed">Could not save %1$d note color(s). Check the note content and try again.</string>
+    <string name="board_sort">Sort notes</string>
+    <string name="board_sort_done">Finish sorting</string>
+    <string name="board_sort_hint">Hold and drag to preview; release on a valid slot to save, or tap to enter a position.</string>
+    <string name="board_move_card">Move note</string>
+    <string name="board_position">Note position</string>
+    <string name="board_position_hint">Enter a position from 1 to %1$d.</string>
+    <string name="board_reset_position">Reset position</string>
+    <string name="board_position_unchanged">Position unchanged. Choose a free position.</string>
+    <string name="board_position_needs_sync">Sync new notes first. Sorting supports up to 3000 notes per section.</string>
+    <string name="board_position_invalid">Could not save position safely. Check the note content.</string>
     <string name="action_select_notes">Select notes</string>
     <string name="favorite_add">Add to favorites</string>
     <string name="favorite_remove">Remove from favorites</string>

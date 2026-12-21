@@ -19,7 +19,7 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface NoteDao {
 
-    /** All non-deleted notes, creation-date sorting is applied in the ViewModel. */
+    /** All non-deleted notes. BoardOrdering computes the display order. */
     @Query("SELECT * FROM notes WHERE syncStatus != 'PENDING_DELETE' ORDER BY favorite DESC, id DESC")
     fun getAllNotes(): Flow<List<NoteEntity>>
 
@@ -80,9 +80,17 @@ interface NoteDao {
         favorite: Boolean, etag: String?, modified: Long, created: Long?
     )
 
+    /** Learn a creation date from the server index without fetching the Markdown body. */
+    @Query("UPDATE notes SET created = :created WHERE id = :id AND created IS NULL")
+    suspend fun rememberCreationDate(id: Long, created: Long)
+
     /** Only delete synced cache rows; pending changes must survive a remote refresh. */
     @Query("DELETE FROM notes WHERE id IN (:ids) AND syncStatus = 'SYNCED'")
     suspend fun deleteSyncedByIds(ids: List<Long>)
+
+    /** Apply a complete local reorder atomically. */
+    @Update
+    suspend fun updateAll(notes: List<NoteEntity>)
 
     @Delete
     suspend fun delete(note: NoteEntity)
