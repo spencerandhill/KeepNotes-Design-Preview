@@ -252,9 +252,8 @@ class LoginViewModelTest {
             }
         }
 
-        override suspend fun deleteSyncedByIds(ids: List<Long>) {
-            for (id in ids) if (notes[id]?.syncStatus == SyncStatus.SYNCED) notes.remove(id)
-        }
+        // This UI-only fake does not model a remote inventory. Repository tests cover cache deletion.
+        override suspend fun deleteSyncedByIds(ids: List<Long>) {}
 
         override suspend fun getNotesByServerId(serverId: Long): List<NoteEntity> = notes.values.filter { it.serverId == serverId }
         override suspend fun getNoteByServerId(serverId: Long): NoteEntity? = notes.values.find { it.serverId == serverId }
