@@ -33,7 +33,7 @@ jobs:
           if-no-files-found: ignore
       - name: Android lint and unsigned release build
         if: github.ref_name == 'quality-review'
-        run: ./gradlew --no-daemon lintDebug assembleRelease assembleDebugAndroidTest
+        run: ./gradlew --no-daemon --continue lintDebug assembleRelease assembleDebugAndroidTest
       - uses: actions/upload-artifact@v4
         if: always() && github.ref_name == 'quality-review'
         with:

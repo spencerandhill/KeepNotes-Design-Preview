@@ -439,9 +439,11 @@ class EditorViewModelTest {
             serverId = 105L,
             title = "Title",
             content = "Content",
+            etag = "base",
             syncStatus = SyncStatus.SYNCED
         )
         fakeDao.notes[5L] = note
+        fakeApi.serverNote = NoteDto(id = 105L, title = "Title", content = "Content", etag = "base")
 
         viewModel.loadNote(5L)
         advanceUntilIdle()
@@ -888,6 +890,7 @@ class EditorViewModelTest {
 
     private class FakeNotesApi : NotesApi {
         var syncGate: CompletableDeferred<Unit>? = null
+        var serverNote: NoteDto? = null
 
         override suspend fun getNotes(): List<NoteDto> {
             syncGate?.await()
@@ -897,10 +900,14 @@ class EditorViewModelTest {
             syncGate?.await()
             return emptyList()
         }
-        override suspend fun getNote(id: Long): NoteDto = NoteDto(id = id, etag = "remote", content = "Remote text")
+        override suspend fun getNote(id: Long): NoteDto {
+            syncGate?.await()
+            return serverNote?.takeIf { it.id == id } ?: NoteDto(id = id, etag = "remote", content = "Remote text")
+        }
         override suspend fun createNote(note: NoteCreateRequest): NoteDto {
             syncGate?.await()
-            return NoteDto(id = 999L, favorite = note.favorite)
+            return NoteDto(id = 999L, title = note.title, content = note.content, category = note.category,
+                favorite = note.favorite, etag = "created", modified = note.modified ?: 0L)
         }
         override suspend fun updateNote(id: Long, note: NoteUpdateRequest, etag: String?): NoteDto {
             syncGate?.await()

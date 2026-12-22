@@ -25,7 +25,7 @@ class AppDatabaseMigrationTest {
      * Open the exact old table schema with pending offline edits and deletes, then let
      * Room run and validate the real migration chain. No destructive fallback.
      */
-    private fun verifyMigration(oldVersion: Int) = runBlocking {
+    private fun verifyMigration(oldVersion: Int): Unit = runBlocking {
         val name = "migration-test-$oldVersion.db"
         context.deleteDatabase(name)
         val markdown = "<!-- ncnotes:metadata v1\ncolor=sky\n-->\n\nOffline text"
@@ -57,22 +57,25 @@ class AppDatabaseMigrationTest {
             db.version = oldVersion
         }
         try {
-            Room.databaseBuilder(context, AppDatabase::class.java, name)
+            val database: AppDatabase = Room.databaseBuilder(context, AppDatabase::class.java, name)
                 .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3)
-                .build().use { database ->
-                    val notes = database.noteDao().getSyncSnapshot()
-                    assertEquals(3, notes.size)
-                    assertEquals(listOf(SyncStatus.DIRTY, SyncStatus.PENDING_DELETE, SyncStatus.SYNCED),
-                        notes.map { it.syncStatus })
-                    for (note in notes) {
-                        assertEquals(markdown, note.content)
-                        assertEquals("old-etag", note.etag)
-                        assertEquals(42L, note.modified)
-                        assertEquals(if (oldVersion == 2) 12L else null, note.created)
-                        assertNull(note.editBaseRevision)
-                        assertNull(note.editBaseFavorite)
-                    }
+                .build()
+            try {
+                val notes = database.noteDao().getSyncSnapshot()
+                assertEquals(3, notes.size)
+                assertEquals(listOf(SyncStatus.DIRTY, SyncStatus.PENDING_DELETE, SyncStatus.SYNCED),
+                    notes.map { it.syncStatus })
+                for (note in notes) {
+                    assertEquals(markdown, note.content)
+                    assertEquals("old-etag", note.etag)
+                    assertEquals(42L, note.modified)
+                    assertEquals(if (oldVersion == 2) 12L else null, note.created)
+                    assertNull(note.editBaseRevision)
+                    assertNull(note.editBaseFavorite)
                 }
+            } finally {
+                database.close()
+            }
         } finally {
             context.deleteDatabase(name)
         }
