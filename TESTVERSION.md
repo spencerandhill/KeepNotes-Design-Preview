@@ -140,3 +140,10 @@ order-favorite=auto
 - Der Undo-Pfeil ersetzt den Speicherbutton. Er setzt Text, Titel, Kategorie, Favorit, Farbe und Checklisten gemeinsam auf den Stand beim Öffnen zurück. Farben aus der Notizübersicht bleiben sofort speicherbar.
 - Vorschau, Rotation und Wechsel in den Hintergrund bewahren den Entwurf, ohne den Undo-Ausgangspunkt zu verschieben. Ein lokaler Speicherfehler hält den Editor mit seinem Entwurf geöffnet.
 - Reine Farb-/Favoritenänderungen bleiben Metadatenänderungen ohne geänderten Zeitstempel; der bestehende V1-Header und die Sortierpositionen bleiben erhalten.
+
+
+## 0.18 — Notizfarbe im Editor
+
+- Vorschau, Texteditor und interaktive Checklisten zeigen dieselbe Notizfarbe wie die Karten in der Übersicht, jeweils in der passenden hellen/dunklen Variante.
+- Farbwechsel und vollständiges Rückgängigmachen wirken sofort auf den Editor, ohne den Entwurf vorzeitig zu speichern. Standardfarbe folgt wieder dem App-Theme.
+- Checklistenfarbwechsel aktualisieren nur das Aussehen der Zeilen; Texte, Fokus und Cursor bleiben unangetastet. Toolbar und Aktionsbuttons bleiben im neutralen App-Theme.

@@ -1,6 +1,7 @@
 package com.keepnc.ui.editor.checklist
 
 import android.annotation.SuppressLint
+import android.content.res.ColorStateList
 import android.graphics.Paint
 import android.text.Editable
 import android.text.TextWatcher
@@ -19,6 +20,7 @@ import com.keepnc.data.settings.FontSizePreset
 import com.keepnc.databinding.ItemChecklistAddBinding
 import com.keepnc.databinding.ItemChecklistCheckedHeaderBinding
 import com.keepnc.databinding.ItemChecklistRowBinding
+import com.keepnc.ui.editor.EditorNoteColors
 
 /**
  * Interactive Google Keep-style RecyclerView adapter for Markdown checklists.
@@ -99,6 +101,13 @@ class ChecklistAdapter(
         } else if (fontChanged) {
             notifyDataSetChanged()
         }
+    }
+
+    /** Update appearance only; never reset row text, focus, selection or IME composition. */
+    internal fun setNoteColors(colors: EditorNoteColors) {
+        if (noteColors == colors) return
+        noteColors = colors
+        notifyItemRangeChanged(0, itemCount, PAYLOAD_NOTE_COLOR)
     }
 
     fun setEditingEnabled(enabled: Boolean) {
@@ -376,6 +385,24 @@ class ChecklistAdapter(
             is ChecklistRow.AddItemFooter -> (holder as AddViewHolder).bind()
             is ChecklistRow.CheckedHeader -> (holder as CheckedHeaderViewHolder).bind(row)
         }
+        applyNoteColors(holder)
+    }
+
+    override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int, payloads: MutableList<Any>) {
+        if (payloads.isNotEmpty() && payloads.all { it === PAYLOAD_NOTE_COLOR }) {
+            applyNoteColors(holder)
+        } else {
+            super.onBindViewHolder(holder, position, payloads)
+        }
+    }
+
+    private fun applyNoteColors(holder: RecyclerView.ViewHolder) {
+        val colors = noteColors ?: return
+        when (holder) {
+            is ItemViewHolder -> holder.applyNoteColors(colors)
+            is AddViewHolder -> holder.applyNoteColors(colors)
+            is CheckedHeaderViewHolder -> holder.applyNoteColors(colors)
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -628,6 +655,16 @@ class ChecklistAdapter(
             }
         }
 
+        internal fun applyNoteColors(colors: EditorNoteColors) {
+            // An opaque matching row is needed when dragging it above other rows.
+            binding.root.setBackgroundColor(colors.background)
+            binding.etItemText.setTextColor(colors.foreground)
+            binding.etItemText.setHintTextColor(colors.secondary)
+            val tint = ColorStateList.valueOf(colors.secondary)
+            binding.btnRemoveItem.imageTintList = tint
+            binding.ivDragHandle.imageTintList = tint
+        }
+
         private fun applyCheckedAppearance(isChecked: Boolean) {
             if (isChecked) {
                 binding.etItemText.paintFlags =
@@ -645,6 +682,11 @@ class ChecklistAdapter(
         private val binding: ItemChecklistAddBinding
     ) : RecyclerView.ViewHolder(binding.root) {
 
+        internal fun applyNoteColors(colors: EditorNoteColors) {
+            binding.tvAddItem.setTextColor(colors.secondary)
+            binding.ivAddItem.imageTintList = ColorStateList.valueOf(colors.secondary)
+        }
+
         fun bind() {
             binding.tvAddItem.setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSize.editorContentSp)
             binding.root.isEnabled = isEditingEnabled
@@ -659,6 +701,11 @@ class ChecklistAdapter(
     inner class CheckedHeaderViewHolder(
         private val binding: ItemChecklistCheckedHeaderBinding
     ) : RecyclerView.ViewHolder(binding.root) {
+
+        internal fun applyNoteColors(colors: EditorNoteColors) {
+            binding.tvCheckedHeader.setTextColor(colors.secondary)
+            binding.ivExpandIcon.imageTintList = ColorStateList.valueOf(colors.secondary)
+        }
 
         fun bind(row: ChecklistRow.CheckedHeader) {
             binding.tvCheckedHeader.text = binding.root.context.getString(
@@ -677,6 +724,7 @@ class ChecklistAdapter(
     }
 
     companion object {
+        private val PAYLOAD_NOTE_COLOR = Any()
         private const val VIEW_TYPE_ITEM = 0
         private const val VIEW_TYPE_ADD = 1
         private const val VIEW_TYPE_CHECKED_HEADER = 2

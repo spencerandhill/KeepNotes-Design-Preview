@@ -194,8 +194,24 @@ class EditorFragment : Fragment() {
                 Snackbar.LENGTH_LONG).show()
             return
         }
+        applyNoteAppearance()
         persistDraft()
         requireActivity().invalidateOptionsMenu()
+    }
+
+    /** Appearance is always derived from the current editor draft, never from a saved copy. */
+    private fun applyNoteAppearance() {
+        val colors = EditorNoteColors.resolve(binding.root, viewModel.accent)
+        binding.root.setBackgroundColor(colors.background)
+        binding.tvTitleLabel.setTextColor(colors.label)
+        binding.etTitle.setTextColor(colors.foreground)
+        binding.etTitle.setHintTextColor(colors.secondary)
+        binding.etContent.setTextColor(colors.foreground)
+        binding.etContent.setHintTextColor(colors.secondary)
+        binding.etContent.setLinkTextColor(colors.link)
+        binding.tvPreview.setTextColor(colors.foreground)
+        binding.tvPreview.setLinkTextColor(colors.link)
+        checklistAdapter.setNoteColors(colors)
     }
 
     private fun hasSessionChanges(): Boolean = viewModel.hasChanges(
@@ -580,6 +596,7 @@ class EditorFragment : Fragment() {
 
     private fun applyMode(mode: EditorMode) {
         editorMode = mode
+        applyNoteAppearance()
         when (mode) {
             EditorMode.CHECKLIST -> {
                 binding.scrollContent.visibility = View.GONE
