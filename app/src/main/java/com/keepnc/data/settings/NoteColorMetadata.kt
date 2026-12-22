@@ -138,11 +138,12 @@ object NoteColorMetadata {
 
     internal fun mergeForSync(local: String, remote: String, remoteModified: Long?, metadataOnly: Boolean, preferLocalColor: Boolean = false, remoteCreated: Long? = null,
         mergeColor: Boolean = true, mergeOrder: Boolean = true): String? {
+        // A native favorite change does not require understanding or rewriting Markdown.
+        if (metadataOnly && !mergeColor && !mergeOrder) return remote
         val localParts = split(local)
         val remoteParts = split(remote)
         val localMeta = metadata(localParts) ?: return null
         val remoteMeta = metadata(remoteParts, remoteModified, remoteCreated) ?: return null
-        if (metadataOnly && !mergeColor && !mergeOrder && remoteParts.metadata == null) return remote
         val merged = localMeta.merge(remoteMeta, preferLocalColor)
         return write(if (metadataOnly) remoteParts.body else localParts.body, merged.copy(
             modifiedAt = if (metadataOnly) remoteMeta.modifiedAt else localMeta.modifiedAt ?: merged.modifiedAt,

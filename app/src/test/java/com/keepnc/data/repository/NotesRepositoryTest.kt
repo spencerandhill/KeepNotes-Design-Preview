@@ -629,6 +629,18 @@ class NotesRepositoryTest {
     }
 
     @Test
+    fun `favorite only leaves unsupported Markdown byte for byte unchanged`() = runTest(testDispatcher) {
+        val document = "<!-- ncnotes:metadata v99\nunknown=field\n-->\n\nText"
+        fakeApi.remoteNotes.add(NoteDto(id = 100L, content = document, etag = "base"))
+        assertTrue(repository.syncWithServer().isSuccess)
+        val local = fakeDao.notes.values.single()
+        assertTrue(repository.setNoteFavorite(local.id, true))
+        assertTrue(repository.syncWithServer().isSuccess)
+        assertTrue(fakeApi.remoteNotes.single().favorite)
+        assertEquals(document, fakeApi.remoteNotes.single().content)
+    }
+
+    @Test
     fun `concurrent text edit preserves server original and creates exactly one durable conflict copy`() = runTest(testDispatcher) {
         fakeApi.remoteNotes.add(NoteDto(id = 100L, title = "Title", content = "Original", etag = "base"))
         assertTrue(repository.syncWithServer().isSuccess)

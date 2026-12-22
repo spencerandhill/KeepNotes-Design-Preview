@@ -74,7 +74,7 @@ internal data class DocumentMetadata(
             colorAt = if (localColor) colorAt else remote.colorAt,
             other = other.merge(remote.other),
             favorite = favorite.merge(remote.favorite),
-            extra = remote.extra + extra
+            extra = extra + remote.extra
         )
     }
 }
