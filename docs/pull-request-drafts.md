@@ -36,7 +36,8 @@ contribution does not change the existing full-text conflict-resolution policy.
 Run `./gradlew testDebugUnitTest assembleDebug`. Added tests cover unchanged
 inventories, changed/new/deleted notes, download failures, and queued push errors.
 A separate CI-only branch runs the same application and test sources without adding
-preview build workflows to the actual PR. See the run linked above for the result.
+preview build workflows to the actual PR. [CI run](https://github.com/spencerandhill/KeepNotes-Design-Preview/actions/runs/51000044179):
+145 unit tests passed, zero failures, and debug APK built.
 Real Nextcloud integration testing remains necessary.
 
 **Disclosure**
@@ -68,7 +69,8 @@ returning to the previous overview.
 **Testing**
 
 Run `./gradlew testDebugUnitTest assembleDebug`. A view-model test checks selection,
-search reset and restoration of the previous category. The real system Back gesture
+search reset and restoration of the previous category. [CI run](https://github.com/spencerandhill/KeepNotes-Design-Preview/actions/runs/50999350667):
+142 unit tests passed, zero failures, and debug APK built. The real system Back gesture
 and toolbar collapse should also be checked on a device with and without the IME.
 
 **Disclosure**
@@ -110,3 +112,15 @@ Android lint warnings are retained in the CI report, including accessibility
 warnings around the custom preview gesture, compatibility / dependency advice,
 and existing RecyclerView notifications; evaluate them in the appropriate small
 PR rather than suppress them globally. Test with TalkBack and large font sizes.
+
+
+## Preview verification record
+
+- [Runtime QA run](https://github.com/spencerandhill/KeepNotes-Design-Preview/actions/runs/50999754429):
+  206 unit tests passed (zero failures); debug APK built; both Room migration tests passed on Android 15 emulator.
+- [Final QA run](https://github.com/spencerandhill/KeepNotes-Design-Preview/actions/runs/51000177439):
+  reruns the same checks after marking the preview brand name non-translatable.
+  Consult the exact run for lint and release-build status.
+- The previous full lint scan found one error (the preview-only brand-name translation)
+  and 106 warnings. The error was corrected without hiding lint checks. The release
+  APK was built unsigned/minified, with no signing credentials supplied.
