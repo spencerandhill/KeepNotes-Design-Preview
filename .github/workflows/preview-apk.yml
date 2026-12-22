@@ -34,6 +34,12 @@ jobs:
       - name: Android lint and unsigned release build
         if: github.ref_name == 'quality-review'
         run: ./gradlew --no-daemon --continue lintDebug assembleRelease assembleDebugAndroidTest
+      - name: Summarize Android lint findings
+        if: always() && github.ref_name == 'quality-review'
+        run: |
+          if test -f app/build/reports/lint-results-debug.xml; then
+            python3 -c 'import collections,xml.etree.ElementTree as ET; counts=collections.Counter((x.get("severity"), x.get("id")) for x in ET.parse("app/build/reports/lint-results-debug.xml").getroot().findall("issue")); print("\n".join(f"{n} {severity}: {rule}" for (severity, rule), n in counts.most_common()))'
+          fi
       - uses: actions/upload-artifact@v4
         if: always() && github.ref_name == 'quality-review'
         with:

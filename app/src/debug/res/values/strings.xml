@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="preview_app_name">KeepNotes Design Preview</string>
+    <string name="preview_app_name" translatable="false">KeepNotes Design Preview</string>
 </resources>
