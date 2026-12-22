@@ -144,7 +144,7 @@ class NotesRepositoryTest {
         runCurrent()
 
         // User checks another item while PUT /notes/100 is still in flight
-        repository.updateNote(1L, "Shopping", "- [x] Milk\n- [ ] Bread", "", false)
+        repository.saveEditorChanges(1L, "Shopping", "- [x] Milk\n- [ ] Bread", "", false, null)
         updateGate.complete(Unit)
         syncJob.join()
 
@@ -305,7 +305,7 @@ class NotesRepositoryTest {
     @Test
     fun `ordinary editor save preserves color metadata`() = runTest(testDispatcher) {
         fakeDao.notes[1L] = NoteEntity(id = 1L, content = NoteColorMetadata.withAccent("Original", com.keepnc.data.settings.CardAccent.SKY)!!)
-        repository.updateNote(1L, "Note", "Edited", "", false)
+        repository.saveEditorChanges(1L, "Note", "Edited", "", false, null)
         assertMetadata("Edited", "sky", fakeDao.notes[1L]?.content)
     }
 
@@ -610,7 +610,7 @@ class NotesRepositoryTest {
         val job = launch { repository.syncWithServer() }
         runCurrent()
         assertEquals(listOf(100L), fakeApi.downloadedIds)
-        repository.updateNote(1L, "Local", "Local edit", "", false)
+        repository.saveEditorChanges(1L, "Local", "Local edit", "", false, null)
         gate.complete(Unit)
         job.join()
         assertEquals("Local edit", NoteColorMetadata.split(fakeDao.notes[1L]!!.content).body)
@@ -626,6 +626,104 @@ class NotesRepositoryTest {
         assertTrue(repository.syncWithServer().isFailure)
         assertEquals("Safe", fakeDao.notes[1L]?.content)
         assertTrue(fakeApi.downloadedIds.isEmpty())
+    }
+
+    @Test
+    fun `concurrent text edit preserves server original and creates exactly one durable conflict copy`() = runTest(testDispatcher) {
+        fakeApi.remoteNotes.add(NoteDto(id = 100L, title = "Title", content = "Original", etag = "base"))
+        assertTrue(repository.syncWithServer().isSuccess)
+        val localId = fakeDao.notes.values.single().id
+        repository.saveEditorChanges(localId, null, "Android text", null, null, null)
+        fakeApi.remoteNotes[0] = fakeApi.remoteNotes[0].copy(content = "Web text", etag = "web")
+        assertTrue(repository.syncWithServer().isSuccess)
+        assertTrue(repository.syncWithServer().isSuccess)
+        val original = fakeApi.remoteNotes.single { it.id == 100L }
+        val copy = fakeApi.remoteNotes.single { it.id != 100L }
+        assertEquals("Web text", original.content)
+        assertEquals("Android text", NoteColorMetadata.split(copy.content!!).body)
+        assertEquals("Title (conflict copy)", copy.title)
+        assertEquals(2, fakeDao.notes.size)
+        assertTrue(fakeDao.notes.values.all { it.syncStatus == SyncStatus.SYNCED })
+        assertTrue(fakeApi.writtenIds.isEmpty())
+    }
+
+    @Test
+    fun `text edit merges concurrent color order and native favorite without a conflict copy`() = runTest(testDispatcher) {
+        val body = NoteColorMetadata.create("Original", 10000L, "web")
+        fakeApi.remoteNotes.add(NoteDto(id = 100L, title = "Title", content = body, etag = "base", modified = 10))
+        assertTrue(repository.syncWithServer().isSuccess)
+        val localId = fakeDao.notes.values.single().id
+        repository.saveEditorChanges(localId, null, "Android text", null, null, null)
+        val colored = NoteColorMetadata.withAccent(body, com.keepnc.data.settings.CardAccent.SKY)!!
+        val placed = NoteColorMetadata.withPlacement(colored, false, com.keepnc.data.settings.BoardPlacement(false, 2, 20000L))!!
+        fakeApi.remoteNotes[0] = fakeApi.remoteNotes[0].copy(content = placed, favorite = true, etag = "web")
+        assertTrue(repository.syncWithServer().isSuccess)
+        val saved = fakeApi.remoteNotes.single()
+        assertTrue(saved.favorite)
+        assertMetadata("Android text", "sky", saved.content)
+        assertEquals(2, NoteColorMetadata.placement(saved.content!!, false)?.slot)
+        assertEquals(1, fakeDao.notes.size)
+    }
+
+    @Test
+    fun `failed conflict copy upload remains a local create and retry preserves both versions`() = runTest(testDispatcher) {
+        fakeApi.remoteNotes.add(NoteDto(id = 100L, title = "Title", content = "Original", etag = "base"))
+        assertTrue(repository.syncWithServer().isSuccess)
+        val localId = fakeDao.notes.values.single().id
+        repository.saveEditorChanges(localId, null, "Local", null, null, null)
+        fakeApi.remoteNotes[0] = fakeApi.remoteNotes[0].copy(content = "Remote", etag = "new")
+        fakeApi.failCreate = true
+        assertTrue(repository.syncWithServer().isFailure)
+        val queued = fakeDao.notes[localId]!!
+        assertNull(queued.serverId)
+        assertEquals("Local", NoteColorMetadata.split(queued.content).body)
+        assertEquals("Remote", fakeApi.remoteNotes.single().content)
+        fakeApi.failCreate = false
+        assertTrue(repository.syncWithServer().isSuccess)
+        assertEquals(2, fakeApi.remoteNotes.size)
+    }
+
+    @Test
+    fun `failed full PUT and DELETE report failure without dropping pending changes`() = runTest(testDispatcher) {
+        fakeApi.remoteNotes.add(NoteDto(id = 100L, title = "Title", content = "Original", etag = "base"))
+        fakeApi.remoteNotes.add(NoteDto(id = 101L, title = "Delete", content = "Other", etag = "base"))
+        assertTrue(repository.syncWithServer().isSuccess)
+        val edited = fakeDao.notes.values.single { it.serverId == 100L }
+        val deleted = fakeDao.notes.values.single { it.serverId == 101L }
+        repository.saveEditorChanges(edited.id, null, "Local", null, null, null)
+        repository.deleteNote(deleted.id)
+        fakeApi.failUpdate = true
+        fakeApi.failDelete = true
+        assertTrue(repository.syncWithServer().isFailure)
+        assertEquals(SyncStatus.DIRTY, fakeDao.notes[edited.id]?.syncStatus)
+        assertEquals(SyncStatus.PENDING_DELETE, fakeDao.notes[deleted.id]?.syncStatus)
+        fakeApi.failUpdate = false
+        fakeApi.failDelete = false
+        assertTrue(repository.syncWithServer().isSuccess)
+        assertEquals("Local", NoteColorMetadata.split(fakeApi.remoteNotes.single().content!!).body)
+    }
+
+    @Test
+    fun `server response which loses text is not marked synced`() = runTest(testDispatcher) {
+        fakeApi.remoteNotes.add(NoteDto(id = 100L, title = "Title", content = "Original", etag = "base"))
+        assertTrue(repository.syncWithServer().isSuccess)
+        val id = fakeDao.notes.values.single().id
+        repository.saveEditorChanges(id, null, "Local", null, null, null)
+        fakeApi.truncateResponse = true
+        assertTrue(repository.syncWithServer().isFailure)
+        assertEquals("Local", NoteColorMetadata.split(fakeDao.notes[id]!!.content).body)
+        assertEquals(SyncStatus.DIRTY, fakeDao.notes[id]?.syncStatus)
+    }
+
+    @Test
+    fun `cancelled sync propagates cancellation and resets busy status`() = runTest(testDispatcher) {
+        fakeApi.firstGetNotesGate = CompletableDeferred()
+        val job = launch { repository.syncWithServer() }
+        runCurrent()
+        assertTrue(repository.isSyncing.value)
+        job.cancel()
+        job.join()
+        assertFalse(repository.isSyncing.value)
     }
 
     private class FakeNoteDao : NoteDao {
@@ -677,6 +775,10 @@ class NotesRepositoryTest {
         val remoteNotes = mutableListOf<NoteDto>()
         val deletedNoteIds = mutableListOf<Long>()
         var rejectColorUpdate = false
+        var failCreate = false
+        var failUpdate = false
+        var failDelete = false
+        var truncateResponse = false
         var getNotesCalls = 0
         var getIndexCalls = 0
         val downloadedIds = mutableListOf<Long>()
@@ -712,18 +814,21 @@ class NotesRepositoryTest {
         }
         override suspend fun createNote(note: NoteCreateRequest): NoteDto {
             createNoteGate?.await()
-            val created = NoteDto(id = 999L, title = note.title, content = note.content, category = note.category, favorite = note.favorite, etag = "etag-new", modified = note.modified ?: 100L)
+            check(!failCreate) { "Create failed" }
+            val id = maxOf(999L, (remoteNotes.maxOfOrNull { it.id } ?: 0L) + 1L)
+            val created = NoteDto(id = id, title = note.title, content = note.content, category = note.category, favorite = note.favorite, etag = "etag-new", modified = note.modified ?: 100L)
             remoteNotes.add(created)
             return created
         }
         override suspend fun updateNote(id: Long, note: NoteUpdateRequest, etag: String?): NoteDto {
             updateNoteGate?.await()
+            check(!failUpdate) { "Update failed" }
             val current = remoteNotes.first { it.id == id }
             check(current.etag?.let { '"' + it + '"' } == etag)
             writtenIds.add(id)
             val updated = current.copy(title = note.title, content = note.content, category = note.category, favorite = note.favorite, etag = "etag-2", modified = note.modified ?: 20L)
             remoteNotes[remoteNotes.indexOf(current)] = updated
-            return updated
+            return if (truncateResponse) updated.copy(content = "Truncated") else updated
         }
         override suspend fun updateNoteContent(id: Long, etag: String, note: com.keepnc.data.remote.dto.NoteContentUpdateRequest): NoteDto {
             val current = remoteNotes.first { it.id == id }
@@ -735,6 +840,7 @@ class NotesRepositoryTest {
             return updated
         }
         override suspend fun deleteNote(id: Long) {
+            check(!failDelete) { "Delete failed" }
             deletedNoteIds.add(id)
             remoteNotes.removeAll { it.id == id }
         }

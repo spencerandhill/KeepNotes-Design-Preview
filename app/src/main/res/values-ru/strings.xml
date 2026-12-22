@@ -173,15 +173,11 @@
     <string name="card_accent_sync_title">Цвет заметки (синхронизация)</string>
     <string name="card_accent_sync_progress">Сохранение цветов…</string>
     <string name="card_accent_sync_failed">Не удалось сохранить %1$d цвет(а). Проверьте содержимое заметок и повторите попытку.</string>
-    <string name="board_sort">Сортировать заметки</string>
-    <string name="board_sort_done">Завершить сортировку</string>
-    <string name="board_sort_hint">Удерживайте и перетаскивайте карточку; нажмите, чтобы ввести или сбросить позицию.</string>
     <string name="board_move_card">Переместить заметку</string>
     <string name="board_position">Позиция заметки</string>
     <string name="board_position_hint">Введите позицию от 1 до %1$d.</string>
     <string name="board_reset_position">Сбросить позицию</string>
     <string name="board_position_unchanged">Позиция не изменена. Выберите свободное место.</string>
-    <string name="board_position_needs_sync">Сначала синхронизируйте новые заметки. До 3000 заметок в разделе.</string>
     <string name="board_position_invalid">Не удалось сохранить позицию. Проверьте содержимое заметки.</string>
     <string name="action_select_notes">Выбрать заметки</string>
     <string name="favorite_add">Добавить в избранное</string>

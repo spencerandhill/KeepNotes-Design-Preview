@@ -23,7 +23,11 @@ internal object NoteMetadataEdits {
 
     fun withFavorite(note: NoteEntity, favorite: Boolean): NoteEntity {
         if (note.favorite == favorite) return note
-        return note.copy(favorite = favorite, syncStatus = dirtyStatus(note, MetadataField.FAVORITE))
+        return note.copy(
+            favorite = favorite,
+            syncStatus = dirtyStatus(note, MetadataField.FAVORITE),
+            editBaseFavorite = note.editBaseFavorite ?: note.favorite.takeIf { note.serverId != null }
+        )
     }
 
     private fun withContent(note: NoteEntity, content: String, field: MetadataField): NoteEntity {

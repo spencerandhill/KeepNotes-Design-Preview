@@ -32,7 +32,10 @@ data class NoteEntity(
     val modified: Long = 0L,
     val etag: String? = null,
     val syncStatus: SyncStatus = SyncStatus.DIRTY,
-    val created: Long? = null
+    val created: Long? = null,
+    // Baseline of the last server document before a pending edit. No duplicate Markdown.
+    val editBaseRevision: String? = null,
+    val editBaseFavorite: Boolean? = null
 ) {
     /**
      * Short preview text for the card grid. Not stored in the database.

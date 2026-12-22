@@ -21,7 +21,7 @@ class NoteMetadataEditsTest {
         assertEquals("Title\n\nMarkdown", parts.body)
         assertEquals("sage", parts.key)
         assertEquals(1, NoteColorMetadata.placement(starred.content, false)?.slot)
-        assertEquals(original.copy(content = starred.content, favorite = true, syncStatus = SyncStatus.COLOR_ORDER_FAVORITE_DIRTY), starred)
+        assertEquals(original.copy(content = starred.content, favorite = true, editBaseFavorite = false, syncStatus = SyncStatus.COLOR_ORDER_FAVORITE_DIRTY), starred)
     }
 
     @Test

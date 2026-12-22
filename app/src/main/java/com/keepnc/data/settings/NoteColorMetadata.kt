@@ -82,6 +82,17 @@ object NoteColorMetadata {
             color = color ?: meta.color, colorAt = if (color != null) now else meta.colorAt))
     }
 
+    /** A conflict copy is a new document, not another reservation of the original's slots. */
+    internal fun conflictCopy(content: String, now: Long): String {
+        val parts = split(content)
+        val meta = metadata(parts) ?: return content
+        return write(parts.body, meta.copy(
+            createdBy = "android", createdAt = now, modifiedAt = now, reorderedAt = null,
+            other = SectionOrder(), favorite = SectionOrder(),
+            extra = meta.extra - "created-date"
+        ))
+    }
+
     fun accent(content: String): CardAccent = CardAccent.fromKey(split(content).key)
     fun placement(content: String): BoardPlacement? =
         placement(content, false) ?: placement(content, true)

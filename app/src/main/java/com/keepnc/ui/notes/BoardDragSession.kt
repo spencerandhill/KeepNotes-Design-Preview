@@ -17,7 +17,7 @@ internal class BoardDragSession(
     val placementTime = System.currentTimeMillis()
     val group = original.filter { it.favorite == source.favorite }
 
-    enum class Blocked { UNCHANGED, NEEDS_SYNC, INVALID_CONTENT }
+    enum class Blocked { UNCHANGED, INVALID_CONTENT }
 
     sealed interface Preview {
         val requestedSlot: Int?
@@ -50,7 +50,6 @@ internal class BoardDragSession(
     private fun calculate(slot: Int): Preview {
         val plan = when (val result = BoardOrdering.planPosition(group, source.id, slot, placementTime)) {
             BoardOrdering.MovePlan.Rejected -> return Preview.Inactive(slot, original, Blocked.UNCHANGED)
-            BoardOrdering.MovePlan.NeedsSync -> return Preview.Inactive(slot, original, Blocked.NEEDS_SYNC)
             is BoardOrdering.MovePlan.Changes -> result
         }
         // Validate that Markdown can actually hold every reservation before showing a valid target.

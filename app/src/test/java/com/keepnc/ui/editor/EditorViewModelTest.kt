@@ -741,6 +741,42 @@ class EditorViewModelTest {
     }
 
     @Test
+    fun `remote text refresh while editor is open saves a separate local conflict copy`() = runTest {
+        val note = NoteEntity(id = 8L, serverId = 108L, title = "Original", content = "Opening text",
+            etag = "old", syncStatus = SyncStatus.SYNCED)
+        fakeDao.notes[note.id] = note
+        viewModel.loadNote(note.id)
+        advanceUntilIdle()
+        fakeDao.notes[note.id] = note.copy(content = "Remote text", etag = "new")
+        viewModel.saveNote("Original", "Android text", "", false)
+        advanceUntilIdle()
+        assertEquals(EditorUiState.Saved, viewModel.uiState.value)
+        assertEquals("Remote text", fakeDao.notes[note.id]?.content)
+        val copy = fakeDao.notes.values.single { it.id != note.id }
+        assertEquals("Original (conflict copy)", copy.title)
+        assertEquals("Android text", NoteColorMetadata.split(copy.content).body)
+    }
+
+    @Test
+    fun `recovered draft from an earlier revision cannot overwrite refreshed text`() = runTest {
+        val note = NoteEntity(id = 8L, serverId = 108L, title = "Original", content = "Opening text",
+            etag = "old", syncStatus = SyncStatus.SYNCED)
+        fakeDao.notes[note.id] = note
+        viewModel.loadNote(note.id)
+        advanceUntilIdle()
+        viewModel.saveDraft("Original", "Draft text", "", false)
+        fakeDao.notes[note.id] = note.copy(content = "Remote text", etag = "new")
+        val reopened = EditorViewModel(repository, fakeDraftStorage)
+        reopened.loadNote(note.id)
+        advanceUntilIdle()
+        reopened.saveNote("Original", "Draft text", "", false)
+        advanceUntilIdle()
+        assertEquals(EditorUiState.Saved, reopened.uiState.value)
+        assertEquals("Remote text", fakeDao.notes[note.id]?.content)
+        assertEquals("Draft text", NoteColorMetadata.split(fakeDao.notes.values.single { it.id != note.id }.content).body)
+    }
+
+    @Test
     fun `getShareInNextcloudUrl returns null for new or unsynced note and URL for synced note`() = runTest {
         val fakeTokenStorage = object : TokenStorage() {
             override fun getServerUrl(): String? = "https://cloud.example.com"

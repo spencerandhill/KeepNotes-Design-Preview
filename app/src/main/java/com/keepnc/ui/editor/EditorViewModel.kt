@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.keepnc.data.local.DraftStorage
 import com.keepnc.data.local.NoteDraft
 import com.keepnc.data.repository.NotesRepository
+import com.keepnc.data.repository.textRevision
 import com.keepnc.data.settings.NoteColorMetadata
 import com.keepnc.data.settings.CardAccent
 import kotlinx.coroutines.CancellationException
@@ -45,6 +46,8 @@ class EditorViewModel @Inject constructor(
     private var initialCategory: String = ""
     private var initialFavorite: Boolean = false
     private var initialAccent = CardAccent.DEFAULT
+    private var openedRevision: String? = null
+    private var sessionRevision: String? = null
     private var canEditAccent = true
 
     // Mutable note fields — the Fragment reads these to populate its views
@@ -86,6 +89,8 @@ class EditorViewModel @Inject constructor(
             initialCategory = ""
             initialFavorite = false
             initialAccent = CardAccent.DEFAULT
+            openedRevision = null
+            sessionRevision = null
             accent = initialAccent
             canEditAccent = true
 
@@ -113,6 +118,8 @@ class EditorViewModel @Inject constructor(
                 val note = repository.getNoteById(id)
                 if (note != null) {
                     noteId = note.id
+                    openedRevision = note.textRevision()
+                    sessionRevision = openedRevision
                     initialAccent = NoteColorMetadata.accent(note.content)
                     accent = initialAccent
                     canEditAccent = !NoteColorMetadata.split(note.content).unsupported
@@ -143,7 +150,8 @@ class EditorViewModel @Inject constructor(
                             (draft.accentKey != null && CardAccent.fromKey(draft.accentKey) != initialAccent)
                     )
                     if (draftDiffers) {
-                        title.value = draft!!.title
+                        sessionRevision = draft!!.baseRevision
+                        title.value = draft.title
                         content.value = draft.content
                         category.value = draft.category
                         isFavorite.value = draft.isFavorite
@@ -164,6 +172,8 @@ class EditorViewModel @Inject constructor(
                 } else {
                     _uiState.value = EditorUiState.Error(messageRes = com.keepnc.R.string.editor_note_not_found)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _uiState.value = EditorUiState.Error(message = e.message)
             }
@@ -231,14 +241,11 @@ class EditorViewModel @Inject constructor(
             draftStorage.clearDraft(noteId)
             return
         }
-        draftStorage.saveDraft(noteId, NoteDraft(
-            title = titleText,
-            content = contentText,
-            category = categoryText,
-            isFavorite = favorite,
-            accentKey = accent.key
-        ))
+        draftStorage.saveDraft(noteId, currentDraft(titleText, contentText, categoryText, favorite))
     }
+
+    private fun currentDraft(titleText: String, contentText: String, categoryText: String, favorite: Boolean) =
+        NoteDraft(titleText, contentText, categoryText, favorite, accentKey = accent.key, baseRevision = sessionRevision)
 
     /** Restore the entire opening snapshot; no note or server write is needed. */
     fun discardDraft() {
@@ -249,6 +256,7 @@ class EditorViewModel @Inject constructor(
         category.value = initialCategory
         isFavorite.value = initialFavorite
         accent = initialAccent
+        sessionRevision = openedRevision
     }
 
     /** Commit once, offline-first, then close. Keep the draft and stay open if saving fails. */
@@ -284,7 +292,8 @@ class EditorViewModel @Inject constructor(
                             contentText.takeIf(::bodyChanged),
                             categoryText.takeIf { it != initialCategory },
                             favorite.takeIf { it != initialFavorite },
-                            accent.takeIf { it != initialAccent }
+                            accent.takeIf { it != initialAccent },
+                            session = currentDraft(titleText, contentText, categoryText, favorite)
                         )
                     }
                     initialTitle = titleText

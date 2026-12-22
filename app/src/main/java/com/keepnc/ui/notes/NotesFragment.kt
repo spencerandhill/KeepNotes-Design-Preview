@@ -175,7 +175,6 @@ class NotesFragment : Fragment() {
             },
             onBlocked = { blocked ->
                 val message = when (blocked) {
-                    BoardDragSession.Blocked.NEEDS_SYNC -> R.string.board_position_needs_sync
                     BoardDragSession.Blocked.INVALID_CONTENT -> R.string.board_position_invalid
                     BoardDragSession.Blocked.UNCHANGED -> R.string.board_position_unchanged
                 }
@@ -485,7 +484,6 @@ class NotesFragment : Fragment() {
                 val message = when (result) {
                     BoardOrderResult.SAVED -> null
                     BoardOrderResult.UNCHANGED -> R.string.board_position_unchanged
-                    BoardOrderResult.NEEDS_SYNC -> R.string.board_position_needs_sync
                     BoardOrderResult.INVALID_CONTENT -> R.string.board_position_invalid
                 }
                 if (message != null) Snackbar.make(binding.root, message, Snackbar.LENGTH_LONG).show()

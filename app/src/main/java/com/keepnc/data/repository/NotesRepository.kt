@@ -2,6 +2,7 @@ package com.keepnc.data.repository
 
 import android.util.Log
 import com.keepnc.data.local.MetadataField
+import com.keepnc.data.local.NoteDraft
 import com.keepnc.data.local.NoteDao
 import com.keepnc.data.local.NoteEntity
 import com.keepnc.data.local.SyncStatus
@@ -72,6 +73,8 @@ class NotesRepository @Inject constructor(
     var ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 
     private val syncMutex = Mutex()
+    // Never hold this lock across a network request. Local saves remain offline-first.
+    private val localWriteMutex = Mutex()
     private val tag = "NotesRepository"
 
     private val _isSyncing = MutableStateFlow(false)
@@ -145,30 +148,6 @@ class NotesRepository @Inject constructor(
         noteDao.insert(entity)
     }
 
-    /**
-     * Updates a note locally and marks it as [SyncStatus.DIRTY].
-     */
-    suspend fun updateNote(
-        id: Long,
-        title: String,
-        content: String,
-        category: String,
-        favorite: Boolean
-    ) = withContext(ioDispatcher) {
-        val existing = noteDao.getNoteById(id) ?: return@withContext
-        val now = System.currentTimeMillis()
-        noteDao.update(
-            existing.copy(
-                title = title,
-                content = NoteColorMetadata.preserveForEdit(existing.content, content, now, MetadataTime.fromSeconds(existing.modified), MetadataTime.fromSeconds(existing.created)),
-                category = category,
-                favorite = favorite,
-                modified = now / 1000,
-                syncStatus = SyncStatus.DIRTY
-            )
-        )
-    }
-
     /** Commit just the fields changed during an editor session, in one local write. */
     suspend fun saveEditorChanges(
         id: Long,
@@ -176,32 +155,60 @@ class NotesRepository @Inject constructor(
         content: String?,
         category: String?,
         favorite: Boolean?,
-        accent: CardAccent?
-    ) = withContext(ioDispatcher) {
-        val existing = checkNotNull(noteDao.getNoteById(id)) { "Note no longer exists" }
-        check(existing.syncStatus != SyncStatus.PENDING_DELETE) { "Note is being deleted" }
-        var updated = existing
-        if (title != null || content != null || category != null) {
-            val now = System.currentTimeMillis()
-            val currentBody = NoteColorMetadata.split(existing.content).body
-            val body = content ?: if (title != null && existing.title.isNotBlank() &&
-                currentBody.substringBefore('\n').trim() == existing.title.trim()) {
-                currentBody.substringAfter('\n', missingDelimiterValue = "").trimStart('\r', '\n')
-            } else currentBody
-            updated = existing.copy(
-                title = title ?: existing.title,
-                content = NoteColorMetadata.preserveForEdit(existing.content, body, now,
-                    MetadataTime.fromSeconds(existing.modified), MetadataTime.fromSeconds(existing.created)),
-                category = category ?: existing.category,
-                modified = now / 1000,
-                syncStatus = SyncStatus.DIRTY
+        accent: CardAccent?,
+        session: NoteDraft? = null
+    ): Unit = withContext(ioDispatcher) {
+        localWriteMutex.withLock {
+            val existing = noteDao.getNoteById(id)
+            val textChanged = title != null || content != null || category != null
+            val staleSession = session != null && textChanged && (
+                existing == null || existing.syncStatus == SyncStatus.PENDING_DELETE ||
+                    (session.baseRevision != existing.textRevision() &&
+                        (session.baseRevision != null || existing.serverId != null))
             )
+            if (staleSession) {
+                // A refresh may have changed the cached document while the editor was open.
+                // Keep the entire unsaved editor session as a new note, not a stale overwrite.
+                val draft = checkNotNull(session)
+                val now = System.currentTimeMillis()
+                val copy = NoteEntity(
+                    title = draft.title,
+                    content = NoteColorMetadata.create(draft.content, now, "android", CardAccent.fromKey(draft.accentKey)),
+                    category = draft.category,
+                    favorite = draft.isFavorite
+                ).asConflictCopy(now)
+                noteDao.insert(copy)
+                return@withLock
+            }
+
+            val current = checkNotNull(existing) { "Note no longer exists" }
+            check(current.syncStatus != SyncStatus.PENDING_DELETE) { "Note is being deleted" }
+            var updated = current
+            if (textChanged) {
+                val now = System.currentTimeMillis()
+                val currentBody = NoteColorMetadata.split(current.content).body
+                val body = content ?: if (title != null && current.title.isNotBlank() &&
+                    currentBody.substringBefore('\n').trim() == current.title.trim()) {
+                    currentBody.substringAfter('\n', missingDelimiterValue = "").trimStart('\r', '\n')
+                } else currentBody
+                updated = current.copy(
+                    title = title ?: current.title,
+                    content = NoteColorMetadata.preserveForEdit(current.content, body, now,
+                        MetadataTime.fromSeconds(current.modified), MetadataTime.fromSeconds(current.created)),
+                    category = category ?: current.category,
+                    modified = now / 1000,
+                    syncStatus = SyncStatus.DIRTY,
+                    editBaseRevision = if (current.serverId != null && current.syncStatus != SyncStatus.DIRTY)
+                        current.textRevision() else current.editBaseRevision,
+                    editBaseFavorite = current.editBaseFavorite ?: current.favorite.takeIf { current.serverId != null }
+                )
+            }
+            if (accent != null) updated = checkNotNull(NoteMetadataEdits.withAccent(updated, accent)) {
+                "Cannot safely change the note color"
+            }
+            if (favorite != null) updated = NoteMetadataEdits.withFavorite(updated, favorite)
+            if (updated != current) noteDao.update(updated)
         }
-        if (accent != null) updated = checkNotNull(NoteMetadataEdits.withAccent(updated, accent)) {
-            "Cannot safely change the note color"
-        }
-        if (favorite != null) updated = NoteMetadataEdits.withFavorite(updated, favorite)
-        if (updated != existing) noteDao.update(updated)
     }
 
     /**
@@ -212,11 +219,13 @@ class NotesRepository @Inject constructor(
      */
     suspend fun setCardAccent(id: Long, accent: CardAccent): Boolean = withContext(ioDispatcher) {
         syncMutex.withLock {
-            val local = noteDao.getNoteById(id) ?: return@withLock false
-            if (local.syncStatus == SyncStatus.PENDING_DELETE) return@withLock false
-            val updated = NoteMetadataEdits.withAccent(local, accent) ?: return@withLock false
-            if (updated != local) noteDao.update(updated)
-            true
+            localWriteMutex.withLock local@ {
+                val local = noteDao.getNoteById(id) ?: return@local false
+                if (local.syncStatus == SyncStatus.PENDING_DELETE) return@local false
+                val updated = NoteMetadataEdits.withAccent(local, accent) ?: return@local false
+                if (updated != local) noteDao.update(updated)
+                true
+            }
         }
     }
 
@@ -225,12 +234,14 @@ class NotesRepository @Inject constructor(
         id: Long, favorite: Boolean, beginCommit: () -> Boolean = { true }
     ): Boolean = withContext(ioDispatcher) {
         syncMutex.withLock {
-            if (!beginCommit()) return@withLock false
-            val local = noteDao.getNoteById(id) ?: return@withLock false
-            if (local.syncStatus == SyncStatus.PENDING_DELETE) return@withLock false
-            val updated = NoteMetadataEdits.withFavorite(local, favorite)
-            if (updated != local) noteDao.update(updated)
-            true
+            localWriteMutex.withLock local@ {
+                if (!beginCommit()) return@local false
+                val local = noteDao.getNoteById(id) ?: return@local false
+                if (local.syncStatus == SyncStatus.PENDING_DELETE) return@local false
+                val updated = NoteMetadataEdits.withFavorite(local, favorite)
+                if (updated != local) noteDao.update(updated)
+                true
+            }
         }
     }
 
@@ -255,34 +266,37 @@ class NotesRepository @Inject constructor(
         createPlan: (List<NoteEntity>) -> BoardOrdering.MovePlan
     ): BoardOrderResult = withContext(ioDispatcher) {
         syncMutex.withLock {
-            val notes = noteDao.getAllNotes().first()
-            val plan = when (val result = createPlan(notes)) {
-                BoardOrdering.MovePlan.NeedsSync -> return@withLock BoardOrderResult.NEEDS_SYNC
-                BoardOrdering.MovePlan.Rejected -> return@withLock BoardOrderResult.UNCHANGED
-                is BoardOrdering.MovePlan.Changes -> result
+            localWriteMutex.withLock local@ {
+                val notes = noteDao.getAllNotes().first()
+                val plan = when (val result = createPlan(notes)) {
+                    BoardOrdering.MovePlan.Rejected -> return@local BoardOrderResult.UNCHANGED
+                    is BoardOrdering.MovePlan.Changes -> result
+                }
+                val changed = mutableListOf<NoteEntity>()
+                for ((id, placement) in plan.placements) {
+                    val local = noteDao.getNoteById(id) ?: return@local BoardOrderResult.UNCHANGED
+                    val updated = NoteMetadataEdits.withPlacement(local, placement.favorite, placement, id == plan.movedId)
+                        ?: return@local BoardOrderResult.INVALID_CONTENT
+                    if (updated != local) changed.add(updated)
+                }
+                if (changed.isEmpty()) return@local BoardOrderResult.UNCHANGED
+                noteDao.updateAll(changed)
+                BoardOrderResult.SAVED
             }
-            val changed = mutableListOf<NoteEntity>()
-            for ((id, placement) in plan.placements) {
-                val local = noteDao.getNoteById(id) ?: return@withLock BoardOrderResult.UNCHANGED
-                val updated = NoteMetadataEdits.withPlacement(local, placement.favorite, placement, id == plan.movedId)
-                    ?: return@withLock BoardOrderResult.INVALID_CONTENT
-                if (updated != local) changed.add(updated)
-            }
-            if (changed.isEmpty()) return@withLock BoardOrderResult.UNCHANGED
-            noteDao.updateAll(changed)
-            BoardOrderResult.SAVED
         }
     }
 
     suspend fun resetBoardPosition(id: Long): BoardOrderResult = withContext(ioDispatcher) {
         syncMutex.withLock {
-            val local = noteDao.getNoteById(id) ?: return@withLock BoardOrderResult.UNCHANGED
-            if (local.syncStatus == SyncStatus.PENDING_DELETE) return@withLock BoardOrderResult.UNCHANGED
-            val updated = NoteMetadataEdits.withPlacement(local, local.favorite, null)
-                ?: return@withLock BoardOrderResult.INVALID_CONTENT
-            if (updated == local) return@withLock BoardOrderResult.UNCHANGED
-            noteDao.update(updated)
-            BoardOrderResult.SAVED
+            localWriteMutex.withLock local@ {
+                val local = noteDao.getNoteById(id) ?: return@local BoardOrderResult.UNCHANGED
+                if (local.syncStatus == SyncStatus.PENDING_DELETE) return@local BoardOrderResult.UNCHANGED
+                val updated = NoteMetadataEdits.withPlacement(local, local.favorite, null)
+                    ?: return@local BoardOrderResult.INVALID_CONTENT
+                if (updated == local) return@local BoardOrderResult.UNCHANGED
+                noteDao.update(updated)
+                BoardOrderResult.SAVED
+            }
         }
     }
 
@@ -310,23 +324,30 @@ class NotesRepository @Inject constructor(
         check(favorite == null || result.favorite == favorite) { "Server did not preserve the favorite status" }
         checkRemoteDocument(result, serverId)
         val savedContent = result.content ?: error("Server omitted note content")
-        check(NoteColorMetadata.split(savedContent) == NoteColorMetadata.split(updated)) {
+        check(savedContent == updated) {
             "Server did not preserve the Markdown document"
         }
-        val latest = noteDao.getNoteById(local.id) ?: return
-        if (latest != local) {
-            resyncRequested.set(true)
-            return
+        localWriteMutex.withLock {
+            val latest = noteDao.getNoteById(local.id) ?: return@withLock
+            if (latest.syncStatus == SyncStatus.PENDING_DELETE) return@withLock
+            if (latest != local) {
+                // A text edit may have been saved while the metadata PUT was in flight.
+                // Preserve its original text baseline, and retry against the new ETag.
+                resyncRequested.set(true)
+                return@withLock
+            }
+            noteDao.update(local.copy(
+                title = result.title ?: local.title,
+                content = savedContent,
+                category = result.category ?: local.category,
+                favorite = result.favorite,
+                etag = result.etag ?: local.etag,
+                modified = result.modified,
+                syncStatus = SyncStatus.SYNCED,
+                editBaseRevision = null,
+                editBaseFavorite = null
+            ))
         }
-        noteDao.update(local.copy(
-            title = result.title ?: local.title,
-            content = savedContent,
-            category = result.category ?: local.category,
-            favorite = result.favorite,
-            etag = result.etag ?: local.etag,
-            modified = result.modified,
-            syncStatus = SyncStatus.SYNCED
-        ))
     }
 
     /**
@@ -336,11 +357,13 @@ class NotesRepository @Inject constructor(
      */
     suspend fun deleteNote(id: Long) = withContext(ioDispatcher) {
         favoriteQueue.cancel(id)
-        val existing = noteDao.getNoteById(id) ?: return@withContext
-        if (existing.serverId == null) {
-            noteDao.deleteById(id)
-        } else {
-            noteDao.update(existing.copy(syncStatus = SyncStatus.PENDING_DELETE))
+        localWriteMutex.withLock {
+            val existing = noteDao.getNoteById(id) ?: return@withLock
+            if (existing.serverId == null) {
+                noteDao.deleteById(id)
+            } else {
+                noteDao.update(existing.copy(syncStatus = SyncStatus.PENDING_DELETE))
+            }
         }
     }
 
@@ -361,61 +384,53 @@ class NotesRepository @Inject constructor(
         syncMutex.withLock {
             _isSyncing.value = true
             try {
-                runCatching {
-                    Log.d(tag, "Starting syncWithServer...")
-
-                    val metadataSyncFailed = pushDirtyNotes()
-                    pushPendingDeletes()
-                    refreshLocalNotes()
-                    refreshNotesPath()
-
-                    check(!metadataSyncFailed) { "One or more note metadata changes are still queued" }
-                    Log.d(tag, "Sync completed successfully.")
-                    Unit
-                }.onFailure { e ->
-                    Log.e(tag, "Sync failed: ${e.message}", e)
-                }
+                Log.d(tag, "Starting syncWithServer...")
+                val failedPush = pushDirtyNotes()
+                val failedDelete = pushPendingDeletes()
+                refreshLocalNotes()
+                refreshNotesPath()
+                check(!failedPush && !failedDelete) { "One or more note changes are still queued" }
+                Log.d(tag, "Sync completed successfully.")
+                Result.success(Unit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(tag, "Sync failed: ${e.message}", e)
+                Result.failure(e)
             } finally {
                 _isSyncing.value = false
             }
         }
     }
 
-    /** Returns true if any metadata-only push is still queued after an error. */
+    /** Returns true if any local change could not be uploaded. Other notes still sync. */
     private suspend fun pushDirtyNotes(): Boolean {
         val dirtyNotes = noteDao.getDirtyNotes()
         Log.d(tag, "Pushing ${dirtyNotes.size} dirty notes...")
-        var metadataSyncFailed = false
+        var failed = false
         for (note in dirtyNotes) {
             try {
-                if (note.syncStatus.metadataDirty) {
-                    pushMetadataChange(note)
-                    continue
-                }
-                if (note.serverId == null) {
-                    // New note: create on server
-                    createOnServer(note)
-                } else {
-                    updateOnServer(note)
-                }
-            } catch (e: HttpException) {
-                if (note.syncStatus.metadataDirty) {
-                    metadataSyncFailed = true
-                    Log.w(tag, "Metadata change remains queued for note ${note.id}: ${e.message}")
-                } else if (e.code() == 404 && note.serverId != null) {
-                    // Note was deleted on server while we had local edits. Re-create on server
-                    createOnServer(note)
-                } else {
-                    Log.e(tag, "Failed to push note ${note.id}: ${e.message}")
+                when {
+                    note.syncStatus.metadataDirty -> pushMetadataChange(note)
+                    note.serverId == null -> createOnServer(note)
+                    else -> {
+                        try {
+                            updateOnServer(note)
+                        } catch (e: HttpException) {
+                            if (e.code() != 404) throw e
+                            // The remote note disappeared while this device held unsent text.
+                            createOnServer(note)
+                        }
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (note.syncStatus.metadataDirty) metadataSyncFailed = true
-                Log.e(tag, "Failed to push note ${note.id}: ${e.message}")
+                failed = true
+                Log.w(tag, "Change remains queued for note ${note.id}: ${e.message}")
             }
         }
-        return metadataSyncFailed
+        return failed
     }
 
     private suspend fun createOnServer(note: NoteEntity) {
@@ -432,17 +447,30 @@ class NotesRepository @Inject constructor(
         checkRemoteDocument(remote, serverId)
         check(!remote.readonly) { "Cannot update a read-only note" }
         val etag = remote.etag?.takeIf { it.isNotBlank() } ?: error("Missing ETag")
+        if (!note.canReplaceTextOf(remote.toEntity())) {
+            // Detach the local version first, durably. A retry now creates this copy
+            // rather than ever overwriting the original server document.
+            val copy = localWriteMutex.withLock {
+                val latest = noteDao.getNoteById(note.id)
+                if (latest == null || latest.syncStatus == SyncStatus.PENDING_DELETE) return@withLock null
+                latest.asConflictCopy(System.currentTimeMillis()).also { noteDao.update(it) }
+            }
+            if (copy != null) createOnServer(copy)
+            return
+        }
+        val favorite = if (note.editBaseFavorite == note.favorite) remote.favorite else note.favorite
         val content = NoteColorMetadata.mergeForSync(
             note.content, remote.content ?: error("Server omitted note content"),
             MetadataTime.fromSeconds(remote.modified), metadataOnly = false,
             remoteCreated = MetadataTime.fromSeconds(remote.created)
         ) ?: error("Unsupported Markdown metadata")
         val dto = notesApi.updateNote(serverId,
-            NoteUpdateRequest(note.title, content, note.category, note.favorite, note.modified.takeIf { it > 0 }), httpEtag(etag))
-        reconcilePushedNote(note, dto, false, sentContent = content)
+            NoteUpdateRequest(note.title, content, note.category, favorite, note.modified.takeIf { it > 0 }), httpEtag(etag))
+        reconcilePushedNote(note, dto, false, sentContent = content, sentFavorite = favorite)
     }
 
-    private suspend fun pushPendingDeletes() {
+    private suspend fun pushPendingDeletes(): Boolean {
+        var failed = false
         val pendingDeletes = noteDao.getPendingDeleteNotes()
         Log.d(tag, "Pushing ${pendingDeletes.size} pending deletes...")
         for (note in pendingDeletes) {
@@ -456,14 +484,19 @@ class NotesRepository @Inject constructor(
                     // Already gone from server; remove local row
                     noteDao.delete(note)
                 } else {
+                    failed = true
                     Log.e(tag, "Failed to delete note ${note.id} on server: ${e.message}")
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
+                failed = true
                 Log.e(tag, "Failed to delete note ${note.id} on server: ${e.message}")
             }
         }
         // Clean up purely local notes marked for deletion that were never pushed to server
         noteDao.deletePureLocalPendingDeletes()
+        return failed
     }
 
     /** Normal sync reads only the server inventory. A fresh device fetches all bodies in one call. */
@@ -484,11 +517,12 @@ class NotesRepository @Inject constructor(
             val candidates = local[summary.id].orEmpty()
             // Deduplicate even when the document itself has not changed. Never delete
             // an unsent local edit solely because another cache entry has the same ID.
-            val primary = if (candidates.size > 1) primaryNote(summary.id) else candidates.firstOrNull()
+            val primary = if (candidates.size > 1) localWriteMutex.withLock { primaryNote(summary.id) }
+                else candidates.firstOrNull()
             if (primary == null || (primary.syncStatus == SyncStatus.SYNCED && needsDownload(summary, primary))) {
                 changed.add(summary)
             } else if (primary.created == null && summary.created != null) {
-                noteDao.rememberCreationDate(primary.id, summary.created)
+                localWriteMutex.withLock { noteDao.rememberCreationDate(primary.id, summary.created) }
             }
         }
         Log.d(tag, "Server index: ${index.size} notes, ${changed.size} bodies to download")
@@ -541,7 +575,7 @@ class NotesRepository @Inject constructor(
         }
     }
 
-    private suspend fun applyRemoteDocument(dto: NoteDto) {
+    private suspend fun applyRemoteDocument(dto: NoteDto): Unit = localWriteMutex.withLock {
         checkRemoteDocument(dto, dto.id)
         // Re-read after the network request: a local edit/delete may have happened in the meantime.
         val primary = primaryNote(dto.id)
@@ -560,7 +594,7 @@ class NotesRepository @Inject constructor(
         }
     }
 
-    private suspend fun removeDeletedNotes(serverIds: List<Long>, local: List<NoteEntity>) {
+    private suspend fun removeDeletedNotes(serverIds: List<Long>, local: List<NoteEntity>) = localWriteMutex.withLock {
         // Compare a complete, validated inventory. Batch local IDs, not the potentially
         // huge remote ID list, and delete only rows still SYNCED at execution time.
         val present = serverIds.toHashSet()
@@ -574,12 +608,14 @@ class NotesRepository @Inject constructor(
     private fun httpEtag(etag: String): String = '"' + etag.trim('"') + '"'
 
     private suspend fun refreshNotesPath() {
-        runCatching {
+        try {
             val remoteNotesPath = notesApi.getSettings().notesPath
             if (remoteNotesPath != null) {
                 settingsStorage.setNotesPath(remoteNotesPath)
             }
-        }.onFailure { e ->
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
             Log.w(tag, "Failed to refresh Nextcloud Notes settings: ${e.message}")
         }
     }
@@ -619,7 +655,7 @@ class NotesRepository @Inject constructor(
     suspend fun clearAllLocalNotes() = withContext(ioDispatcher) {
         favoriteQueue.cancelAll()
         syncMutex.withLock {
-            noteDao.clearAll()
+            localWriteMutex.withLock { noteDao.clearAll() }
             settingsStorage.setNotesPath(null)
         }
     }
@@ -636,7 +672,9 @@ class NotesRepository @Inject constructor(
         var notesPath = settingsStorage.getNotesPath()
         if (notesPath == null) {
             val fetchedPath = withTimeoutOrNull(3_000L) {
-                runCatching { notesApi.getSettings().notesPath }.getOrNull()
+                try { notesApi.getSettings().notesPath }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { null }
             }
             if (fetchedPath != null) {
                 settingsStorage.setNotesPath(fetchedPath)
@@ -662,60 +700,58 @@ class NotesRepository @Inject constructor(
         pushedSnapshot: NoteEntity,
         dto: NoteDto,
         wasCreatedOnServer: Boolean,
-        sentContent: String = pushedSnapshot.content
+        sentContent: String = pushedSnapshot.content,
+        sentFavorite: Boolean = pushedSnapshot.favorite
     ) {
-        val latest = noteDao.getNoteById(pushedSnapshot.id)
-        if (latest == null) {
-            if (wasCreatedOnServer) {
-                runCatching { notesApi.deleteNote(dto.id) }
-            }
-            return
+        check(dto.id > 0 && (wasCreatedOnServer || dto.id == pushedSnapshot.serverId)) {
+            "Server returned an invalid note ID"
         }
-
-        when {
-            latest.syncStatus == SyncStatus.PENDING_DELETE -> {
-                noteDao.update(
-                    latest.copy(
+        val preserved = !dto.error && dto.content == sentContent && dto.favorite == sentFavorite
+        val deletedDuringCreate = localWriteMutex.withLock {
+            val latest = noteDao.getNoteById(pushedSnapshot.id) ?: return@withLock wasCreatedOnServer
+            when {
+                latest.syncStatus == SyncStatus.PENDING_DELETE -> {
+                    noteDao.update(latest.copy(serverId = dto.id, etag = dto.etag, modified = dto.modified))
+                }
+                !preserved -> {
+                    // Keep the complete local document; never accept a partial server response.
+                    // Remember a successful POST's ID to avoid recreating it on retry.
+                    noteDao.update(latest.copy(serverId = dto.id, syncStatus = SyncStatus.DIRTY))
+                }
+                hasLocalEditsSince(latest, pushedSnapshot) -> {
+                    noteDao.update(latest.copy(
                         serverId = dto.id,
                         etag = dto.etag,
-                        modified = dto.modified
-                    )
-                )
-            }
-            hasLocalEditsSince(latest, pushedSnapshot) -> {
-                noteDao.update(
-                    latest.copy(
-                        serverId = dto.id,
-                        etag = dto.etag,
-                        syncStatus = SyncStatus.DIRTY
-                    )
-                )
-                resyncRequested.set(true)
-            }
-            dto.error || dto.content == null || metadataDiffers(sentContent, dto.content) || pushedSnapshot.favorite != dto.favorite -> {
-                // Keep the full local document queued if the server fails to preserve its markers.
-                noteDao.update(latest.copy(serverId = dto.id, etag = dto.etag, syncStatus = SyncStatus.DIRTY))
-                Log.w(tag, "Markdown metadata or favorite was not preserved by the server")
-            }
-            else -> {
-                noteDao.update(
-                    latest.copy(
+                        syncStatus = SyncStatus.DIRTY,
+                        editBaseRevision = dto.toEntity().textRevision(),
+                        editBaseFavorite = dto.favorite,
+                        favorite = if (latest.favorite == pushedSnapshot.favorite) dto.favorite else latest.favorite
+                    ))
+                    resyncRequested.set(true)
+                }
+                else -> {
+                    noteDao.update(latest.copy(
                         serverId = dto.id,
                         etag = dto.etag,
                         modified = dto.modified,
                         created = latest.created ?: dto.created,
-                        content = dto.content ?: latest.content,
-                        syncStatus = SyncStatus.SYNCED
-                    )
-                )
+                        content = checkNotNull(dto.content),
+                        title = dto.title ?: latest.title,
+                        category = dto.category ?: latest.category,
+                        favorite = dto.favorite,
+                        syncStatus = SyncStatus.SYNCED,
+                        editBaseRevision = null,
+                        editBaseFavorite = null
+                    ))
+                }
             }
+            false
         }
-    }
-
-    private fun metadataDiffers(a: String, b: String): Boolean {
-        val x = NoteColorMetadata.split(a)
-        val y = NoteColorMetadata.split(b)
-        return x.metadata != y.metadata || x.unsupported != y.unsupported
+        if (deletedDuringCreate) {
+            notesApi.deleteNote(dto.id)
+            return
+        }
+        check(preserved) { "Server did not preserve the complete Markdown or favorite" }
     }
 
     private fun hasLocalEditsSince(latest: NoteEntity, snapshot: NoteEntity): Boolean =
@@ -745,4 +781,4 @@ fun NoteDto.toEntity() = NoteEntity(
 )
 
 /** Outcome of a local board reorder. Successful changes are queued for synchronization. */
-enum class BoardOrderResult { SAVED, UNCHANGED, NEEDS_SYNC, INVALID_CONTENT }
+enum class BoardOrderResult { SAVED, UNCHANGED, INVALID_CONTENT }

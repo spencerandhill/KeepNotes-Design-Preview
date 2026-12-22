@@ -106,6 +106,5 @@ object BoardOrdering {
     sealed interface MovePlan {
         data class Changes(val placements: Map<Long, BoardPlacement>, val movedId: Long) : MovePlan
         data object Rejected : MovePlan
-        data object NeedsSync : MovePlan
     }
 }
