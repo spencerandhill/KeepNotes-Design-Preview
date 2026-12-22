@@ -890,6 +890,33 @@ class EditorViewModelTest {
     }
 
     @Test
+    fun `duplicate with only a local color edit keeps concurrent server text as editor baseline`() = runTest(testDispatcher) {
+        val original = NoteEntity(id = 1L, serverId = 101L, title = "Original", content = "Old text",
+            etag = "old", syncStatus = SyncStatus.SYNCED)
+        fakeDao.notes[1L] = original
+        viewModel.loadNote(1L)
+        advanceUntilIdle()
+        fakeDao.notes[1L] = original.copy(content = "Remote text", etag = "remote")
+        assertTrue(viewModel.setAccent(CardAccent.SKY))
+        fakeApi.syncGate = CompletableDeferred()
+
+        viewModel.duplicateCurrentNote("Original", "Old text", "", false, "copy", "Note (copy)")
+        runCurrent()
+
+        assertEquals("Remote text", viewModel.content.value)
+        assertFalse(viewModel.hasChanges("Original", "Remote text", "", false))
+        val copy = fakeDao.notes.values.single { it.id != 1L }
+        assertEquals("Old text", NoteColorMetadata.split(copy.content).body)
+        assertEquals(CardAccent.SKY, NoteColorMetadata.accent(copy.content))
+
+        viewModel.saveNote("Original", "Remote text plus new edit", "", false)
+        runCurrent()
+        assertEquals("Remote text plus new edit", NoteColorMetadata.split(fakeDao.notes[1L]!!.content).body)
+        fakeApi.syncGate?.complete(Unit)
+        advanceUntilIdle()
+    }
+
+    @Test
     fun `duplicateCurrentNote on new note saves original first and creates duplicate`() = runTest(testDispatcher) {
         fakeApi.syncGate = CompletableDeferred()
         var emittedDuplicateId: Long? = null

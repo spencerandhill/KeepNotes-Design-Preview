@@ -738,6 +738,43 @@ class NotesRepositoryTest {
     }
 
     @Test
+    fun `HTTP 412 after a competing edit retains local text and retry keeps both`() = runTest(testDispatcher) {
+        fakeApi.remoteNotes.add(NoteDto(id = 100L, title = "Title", content = "Original", etag = "base"))
+        assertTrue(repository.syncWithServer().isSuccess)
+        val localId = fakeDao.notes.values.single().id
+        repository.saveEditorChanges(localId, null, "Android text", null, null, null)
+        val gate = CompletableDeferred<Unit>()
+        fakeApi.updateNoteGate = gate
+        var succeeded = true
+        val job = launch { succeeded = repository.syncWithServer().isSuccess }
+        runCurrent() // Android has already read the server's ETag; PUT is in flight.
+        fakeApi.remoteNotes[0] = fakeApi.remoteNotes[0].copy(content = "Web text", etag = "web")
+        gate.complete(Unit)
+        job.join()
+        assertFalse(succeeded)
+        assertEquals(SyncStatus.DIRTY, fakeDao.notes[localId]?.syncStatus)
+        assertEquals("Android text", NoteColorMetadata.split(fakeDao.notes[localId]!!.content).body)
+        assertEquals("Web text", fakeApi.remoteNotes.single().content)
+        assertTrue(repository.syncWithServer().isSuccess)
+        assertEquals(2, fakeApi.remoteNotes.size)
+        assertEquals("Web text", fakeApi.remoteNotes.single { it.id == 100L }.content)
+        assertEquals("Android text", NoteColorMetadata.split(fakeApi.remoteNotes.single { it.id != 100L }.content!!).body)
+    }
+
+    @Test
+    fun `read-only server note rejects a queued text edit and preserves local draft`() = runTest(testDispatcher) {
+        fakeApi.remoteNotes.add(NoteDto(id = 100L, title = "Title", content = "Original", etag = "base", readonly = true))
+        assertTrue(repository.syncWithServer().isSuccess)
+        val localId = fakeDao.notes.values.single().id
+        repository.saveEditorChanges(localId, null, "Offline text", null, null, null)
+        assertTrue(repository.syncWithServer().isFailure)
+        assertEquals("Original", fakeApi.remoteNotes.single().content)
+        assertEquals("Offline text", NoteColorMetadata.split(fakeDao.notes[localId]!!.content).body)
+        assertEquals(SyncStatus.DIRTY, fakeDao.notes[localId]?.syncStatus)
+        assertTrue(fakeApi.writtenIds.isEmpty())
+    }
+
+    @Test
     fun `text edit merges concurrent color order and native favorite without a conflict copy`() = runTest(testDispatcher) {
         val body = NoteColorMetadata.create("Original", 10000L, "web")
         fakeApi.remoteNotes.add(NoteDto(id = 100L, title = "Title", content = body, etag = "base", modified = 10))
@@ -914,7 +951,11 @@ class NotesRepositoryTest {
             updateNoteGate?.await()
             check(!failUpdate) { "Update failed" }
             val current = remoteNotes.first { it.id == id }
-            check(current.etag?.let { '"' + it + '"' } == etag)
+            if (current.etag?.let { '"' + it + '"' } != etag) {
+                throw retrofit2.HttpException(retrofit2.Response.error<NoteDto>(
+                    412, okhttp3.ResponseBody.create(null, "Precondition failed")
+                ))
+            }
             writtenIds.add(id)
             val updated = current.copy(title = note.title, content = note.content, category = note.category, favorite = note.favorite, etag = "etag-2", modified = note.modified ?: 20L)
             remoteNotes[remoteNotes.indexOf(current)] = updated

@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.keepnc.data.local.DraftStorage
 import com.keepnc.data.local.NoteDraft
+import com.keepnc.data.local.NoteEntity
 import com.keepnc.data.repository.NotesRepository
 import com.keepnc.data.repository.textRevision
 import com.keepnc.data.settings.NoteColorMetadata
@@ -40,6 +41,7 @@ class EditorViewModel @Inject constructor(
 
     // Holds the local DB id of the note being edited; null means new note
     private var noteId: Long? = null
+    private var loadedArgumentId: Long? = null
     private val saveMutex = Mutex()
 
     // Initial snapshot of the note when loaded — used to detect unsaved changes
@@ -83,8 +85,10 @@ class EditorViewModel @Inject constructor(
      */
     fun loadNote(id: Long?) {
         // The same ViewModel survives configuration changes, including the undo baseline.
-        if (_uiState.value == EditorUiState.Editing ||
+        val requestedId = id?.takeIf { it != -1L }
+        if ((_uiState.value == EditorUiState.Editing && loadedArgumentId == requestedId) ||
             _uiState.value == EditorUiState.Saving || _uiState.value == EditorUiState.Saved) return
+        loadedArgumentId = requestedId
         _uiState.value = EditorUiState.Loading
 
         if (id == null || id == -1L) {
@@ -131,16 +135,7 @@ class EditorViewModel @Inject constructor(
                     accent = initialAccent
                     canEditAccent = !NoteColorMetadata.split(note.content).unsupported
 
-                    val visibleContent = NoteColorMetadata.split(note.content).body
-                    val titleTrimmed = note.title.trim()
-                    val firstLine = visibleContent.substringBefore('\n').trim()
-                    val shouldStripTitle = titleTrimmed.isNotBlank() && firstLine == titleTrimmed
-
-                    val finalContent = if (shouldStripTitle) {
-                        visibleContent.substringAfter('\n', missingDelimiterValue = "").trimStart('\r', '\n')
-                    } else {
-                        visibleContent
-                    }
+                    val finalContent = editableBody(note)
 
                     initialTitle = note.title
                     initialContent = finalContent
@@ -188,6 +183,15 @@ class EditorViewModel @Inject constructor(
     }
 
     /** Stage a color change until leaving the editor, just like the other fields. */
+    /** Use the same editable body after opening and after an in-place save. */
+    private fun editableBody(note: NoteEntity): String {
+        val body = NoteColorMetadata.split(note.content).body
+        val title = note.title.trim()
+        return if (title.isNotBlank() && body.substringBefore('\n').trim() == title) {
+            body.substringAfter('\n', missingDelimiterValue = "").trimStart('\r', '\n')
+        } else body
+    }
+
     fun setAccent(selected: CardAccent): Boolean {
         if (!canEditAccent) return false
         accent = selected
@@ -321,17 +325,20 @@ class EditorViewModel @Inject constructor(
         noteId = saved.id
         openedRevision = saved.textRevision()
         sessionRevision = openedRevision
-        // A conflict may result in a new local note with a distinct title.
-        initialTitle = if (currentId != null && currentId != saved.id) saved.title else titleText
-        initialContent = contentText
-        baselineContent = normalizeLineEndings(contentText)
-        initialCategory = categoryText
-        initialFavorite = favorite
-        initialAccent = accent
+        // A metadata-only save may have preserved text or metadata from a concurrent
+        // refresh. Adopt exactly the saved snapshot before allowing further editing.
+        initialTitle = saved.title
+        initialContent = editableBody(saved)
+        baselineContent = normalizeLineEndings(initialContent)
+        initialCategory = saved.category
+        initialFavorite = saved.favorite
+        initialAccent = NoteColorMetadata.accent(saved.content)
+        canEditAccent = !NoteColorMetadata.split(saved.content).unsupported
         title.value = initialTitle
-        content.value = contentText
-        category.value = categoryText
-        isFavorite.value = favorite
+        content.value = initialContent
+        category.value = initialCategory
+        isFavorite.value = initialFavorite
+        accent = initialAccent
         hasRestoredDraft.value = false
         draftStorage.clearDraft(currentId)
         if (saved.id != currentId) draftStorage.clearDraft(saved.id)
@@ -356,6 +363,7 @@ class EditorViewModel @Inject constructor(
         fallbackTitle: String
     ) {
         if (_uiState.value != EditorUiState.Editing || (titleText.isBlank() && contentText.isBlank())) return
+        val duplicateAccent = accent
         saveDraft(titleText, contentText, categoryText, favorite)
         _uiState.value = EditorUiState.Saving
         viewModelScope.launch {
@@ -374,7 +382,7 @@ class EditorViewModel @Inject constructor(
                         content = contentText,
                         category = categoryText,
                         favorite = false,
-                        accent = accent
+                        accent = duplicateAccent
                     )
                     repository.triggerBackgroundSync()
                     _uiState.value = EditorUiState.Editing
@@ -393,25 +401,22 @@ class EditorViewModel @Inject constructor(
      * background server sync, and transitions immediately to [EditorUiState.Saved].
      */
     fun deleteNote() {
+        if (_uiState.value != EditorUiState.Editing) return
+        _uiState.value = EditorUiState.Saving
         viewModelScope.launch {
             saveMutex.withLock {
                 val currentId = noteId
-                draftStorage.clearDraft(currentId)
-                draftStorage.clearDraft(null)
-
-                if (currentId == null) {
-                    // Unsaved new note — simply exit
-                    _uiState.value = EditorUiState.Saved
-                    return@withLock
-                }
-
-                _uiState.value = EditorUiState.Saving
                 try {
-                    repository.deleteNote(currentId)
-                    repository.triggerBackgroundSync()
+                    if (currentId != null) {
+                        repository.deleteNote(currentId)
+                    }
+                    draftStorage.clearDraft(currentId)
                     _uiState.value = EditorUiState.Saved
+                    if (currentId != null) repository.triggerBackgroundSync()
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
-                    _uiState.value = EditorUiState.Saved
+                    _uiState.value = EditorUiState.Error(messageRes = com.keepnc.R.string.error_generic)
                 }
             }
         }
