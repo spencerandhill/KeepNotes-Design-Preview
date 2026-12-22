@@ -119,8 +119,9 @@ PR rather than suppress them globally. Test with TalkBack and large font sizes.
 - [Runtime QA run](https://github.com/spencerandhill/KeepNotes-Design-Preview/actions/runs/50999754429):
   206 unit tests passed (zero failures); debug APK built; both Room migration tests passed on Android 15 emulator.
 - [Final QA run](https://github.com/spencerandhill/KeepNotes-Design-Preview/actions/runs/51000177439):
-  reruns the same checks after marking the preview brand name non-translatable.
-  Consult the exact run for lint and release-build status.
+  206 unit tests passed, zero failures; debug APK built; both Room migration tests
+  passed on Android 15 emulator; Android lint passed with zero errors and 106
+  non-fatal warnings; unsigned minified release APK built successfully.
 - The previous full lint scan found one error (the preview-only brand-name translation)
   and 106 warnings. The error was corrected without hiding lint checks. The release
   APK was built unsigned/minified, with no signing credentials supplied.
