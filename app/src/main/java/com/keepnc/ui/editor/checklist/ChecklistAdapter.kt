@@ -46,6 +46,8 @@ class ChecklistAdapter(
     var isEditingEnabled: Boolean = true
         private set
 
+    private var noteColors: EditorNoteColors? = null
+
     private var isCheckedExpanded: Boolean = true
     private var nextGeneratedId: Long = 1L
 
