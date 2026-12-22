@@ -14,6 +14,38 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content" />
 
+    <!-- Return to rendered Markdown; editing itself starts by tapping the note. -->
+    <LinearLayout
+        android:id="@+id/action_preview"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingStart="24dp"
+        android:paddingEnd="24dp"
+        android:background="?attr/selectableItemBackground"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone">
+
+        <ImageView
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:src="@drawable/ic_preview"
+            app:tint="?attr/colorOnSurface"
+            android:contentDescription="@null" />
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="16dp"
+            android:text="@string/editor_preview"
+            android:textAppearance="?attr/textAppearanceBodyLarge"
+            android:textColor="?attr/colorOnSurface" />
+
+    </LinearLayout>
+
     <!-- Toggle Checkboxes item -->
     <LinearLayout
         android:id="@+id/action_toggle_checkboxes"

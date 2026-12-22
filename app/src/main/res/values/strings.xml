@@ -18,6 +18,7 @@
     <!-- Notes List & Drawer -->
     <string name="notes_all">All Notes</string>
     <string name="notes_favorites">Favorites</string>
+    <string name="notes_other">Other notes</string>
     <string name="notes_empty">No notes yet.\nTap + to create one.</string>
     <string name="notes_empty_search">No notes match your search.</string>
     <string name="notes_empty_category">No notes in this category.</string>
@@ -37,7 +38,6 @@
     <string name="editor_favorite">Favorite</string>
     <string name="editor_note_not_found">Note not found</string>
     <string name="editor_draft_restored">Restored unsaved draft</string>
-    <string name="editor_note_saved">Note saved</string>
     <string name="checklist_add_item">Add item</string>
     <string name="checklist_item_hint">List item</string>
     <string name="checklist_checked_header">Checked items (%1$d)</string>
@@ -119,8 +119,6 @@
     <!-- Settings -->
     <string name="settings_title">Settings</string>
     <string name="settings_section_notes">Notes &amp; Editor</string>
-    <string name="settings_confirm_save_title">Save confirmation</string>
-    <string name="settings_confirm_save_desc">Ask to save changes when exiting the editor. If disabled, changes are saved automatically.</string>
     <string name="settings_confirm_delete_title">Delete confirmation</string>
     <string name="settings_confirm_delete_desc">Ask for confirmation before deleting a note.</string>
     <string name="settings_confirm_duplicate_title">Duplicate confirmation</string>
@@ -171,6 +169,37 @@
     <string name="settings_app_version">Version %1$s</string>
     <string name="settings_server_url">Connected server</string>
 
+    <!-- Local board appearance -->
+    <string name="settings_card_style_title">Card style</string>
+    <string name="card_style_soft">Soft</string>
+    <string name="card_style_outline">Outline</string>
+    <string name="card_style_compact">Compact</string>
+    <string name="card_style_classic">Classic</string>
+    <string name="action_card_accent">Note color</string>
+    <string name="card_accent_default">Default</string>
+    <string name="card_accent_sage">Sage</string>
+    <string name="card_accent_sky">Sky</string>
+    <string name="card_accent_sand">Sand</string>
+    <string name="card_accent_rose">Rose</string>
+    <string name="card_accent_lavender">Lavender</string>
+    <string name="card_accent_aqua">Aqua</string>
+    <string name="card_accent_sync_title">Note color (synced via Markdown)</string>
+    <string name="card_accent_sync_progress">Saving note colors…</string>
+    <string name="card_accent_sync_failed">Could not save %1$d note color(s). Check the note content and try again.</string>
+    <string name="board_move_card">Move note</string>
+    <string name="board_position">Note position</string>
+    <string name="board_position_hint">Enter a position from 1 to %1$d.</string>
+    <string name="board_reset_position">Reset position</string>
+    <string name="board_position_unchanged">Position unchanged. Choose a free position.</string>
+    <string name="board_position_invalid">Could not save position safely. Check the note content.</string>
+    <string name="action_select_notes">Select notes</string>
+    <string name="favorite_add">Add to favorites</string>
+    <string name="favorite_remove">Remove from favorites</string>
+    <string name="favorite_undo">Undo favorite change</string>
+    <string name="favorite_wait">Applying favorite change…</string>
+    <string name="action_undo_editor">Undo all changes</string>
+    <string name="editor_changes_undone">Changes undone</string>
+    <string name="editor_save_failed">Could not save the note. Your draft is retained.</string>
     <!-- Acknowledgments -->
     <string name="settings_acknowledgments_title">Acknowledgments</string>
     <string name="settings_acknowledgments_desc">People who helped improve KeepNotes</string>

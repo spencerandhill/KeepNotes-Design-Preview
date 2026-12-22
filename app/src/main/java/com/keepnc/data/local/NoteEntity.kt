@@ -4,6 +4,7 @@ import androidx.room.Entity
 import androidx.room.Ignore
 import androidx.room.PrimaryKey
 import androidx.room.TypeConverters
+import com.keepnc.data.settings.NoteColorMetadata
 
 /**
  * Room database entity representing one note.
@@ -30,7 +31,11 @@ data class NoteEntity(
     val favorite: Boolean = false,
     val modified: Long = 0L,
     val etag: String? = null,
-    val syncStatus: SyncStatus = SyncStatus.DIRTY
+    val syncStatus: SyncStatus = SyncStatus.DIRTY,
+    val created: Long? = null,
+    // Baseline of the last server document before a pending edit. No duplicate Markdown.
+    val editBaseRevision: String? = null,
+    val editBaseFavorite: Boolean? = null
 ) {
     /**
      * Short preview text for the card grid. Not stored in the database.
@@ -39,7 +44,7 @@ data class NoteEntity(
      */
     @get:Ignore
     val excerpt: String get() {
-        val trimmed = content.trim()
+        val trimmed = NoteColorMetadata.split(content).body.trim()
         if (trimmed.isEmpty()) return ""
 
         // Strip duplicate title from first line if present

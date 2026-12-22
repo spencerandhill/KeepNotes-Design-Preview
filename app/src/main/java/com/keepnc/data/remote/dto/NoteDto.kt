@@ -24,8 +24,23 @@ data class NoteDto(
     @SerializedName("modified") val modified: Long = 0L,
     @SerializedName("title") val title: String? = "",
     @SerializedName("category") val category: String? = "",
-    @SerializedName("content") val content: String? = "",
-    @SerializedName("favorite") val favorite: Boolean = false
+    @SerializedName("content") val content: String? = null,
+    @SerializedName("favorite") val favorite: Boolean = false,
+    @SerializedName("created") val created: Long? = null,
+    @SerializedName("error") val error: Boolean = false
+)
+
+/** The index returned by GET /notes?exclude=content; never use it as note content. */
+@Keep
+data class NoteSummaryDto(
+    @SerializedName("id") val id: Long = 0L,
+    @SerializedName("etag") val etag: String? = null,
+    @SerializedName("modified") val modified: Long? = null,
+    @SerializedName("title") val title: String? = null,
+    @SerializedName("category") val category: String? = null,
+    @SerializedName("favorite") val favorite: Boolean? = null,
+    @SerializedName("readonly") val readonly: Boolean = false,
+    @SerializedName("created") val created: Long? = null
 )
 
 /**
@@ -36,7 +51,8 @@ data class NoteCreateRequest(
     @SerializedName("title") val title: String = "",
     @SerializedName("content") val content: String = "",
     @SerializedName("category") val category: String = "",
-    @SerializedName("favorite") val favorite: Boolean = false
+    @SerializedName("favorite") val favorite: Boolean = false,
+    @SerializedName("modified") val modified: Long? = null
 )
 
 /**
@@ -47,7 +63,16 @@ data class NoteUpdateRequest(
     @SerializedName("title") val title: String = "",
     @SerializedName("content") val content: String = "",
     @SerializedName("category") val category: String = "",
-    @SerializedName("favorite") val favorite: Boolean = false
+    @SerializedName("favorite") val favorite: Boolean = false,
+    @SerializedName("modified") val modified: Long? = null
+)
+
+/** Metadata changes preserve the server’s existing modification date and omit unrelated fields. */
+@Keep
+data class NoteContentUpdateRequest(
+    @SerializedName("content") val content: String,
+    @SerializedName("modified") val modified: Long? = null,
+    @SerializedName("favorite") val favorite: Boolean? = null
 )
 
 /**

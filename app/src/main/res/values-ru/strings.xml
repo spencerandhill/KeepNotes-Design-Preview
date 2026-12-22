@@ -18,6 +18,7 @@
     <!-- Notes List & Drawer -->
     <string name="notes_all">Все заметки</string>
     <string name="notes_favorites">Избранное</string>
+    <string name="notes_other">Другие заметки</string>
     <string name="notes_empty">Заметок пока нет.\nНажмите +, чтобы создать.</string>
     <string name="notes_empty_search">Ничего не найдено.</string>
     <string name="notes_empty_category">В этой категории нет заметок.</string>
@@ -37,7 +38,6 @@
     <string name="editor_favorite">Избранное</string>
     <string name="editor_note_not_found">Заметка не найдена</string>
     <string name="editor_draft_restored">Восстановлен несохраненный черновик</string>
-    <string name="editor_note_saved">Заметка сохранена</string>
     <string name="checklist_add_item">Добавить пункт</string>
     <string name="checklist_item_hint">Пункт списка</string>
     <string name="checklist_checked_header">Выполненные (%1$d)</string>
@@ -119,8 +119,6 @@
     <!-- Settings -->
     <string name="settings_title">Настройки</string>
     <string name="settings_section_notes">Заметки и редактор</string>
-    <string name="settings_confirm_save_title">Подтверждение сохранения</string>
-    <string name="settings_confirm_save_desc">Запрашивать подтверждение при выходе из редактора. Если отключено, изменения сохраняются автоматически.</string>
     <string name="settings_confirm_delete_title">Подтверждение удаления</string>
     <string name="settings_confirm_delete_desc">Запрашивать подтверждение перед удалением заметки.</string>
     <string name="settings_confirm_duplicate_title">Подтверждение дублирования</string>
@@ -171,6 +169,37 @@
     <string name="settings_app_version">Версия %1$s</string>
     <string name="settings_server_url">Подключённый сервер</string>
 
+    <!-- Local board appearance -->
+    <string name="settings_card_style_title">Стиль карточек</string>
+    <string name="card_style_soft">Мягкий</string>
+    <string name="card_style_outline">Контур</string>
+    <string name="card_style_compact">Компактный</string>
+    <string name="card_style_classic">Классический</string>
+    <string name="action_card_accent">Цвет заметки</string>
+    <string name="card_accent_default">По умолчанию</string>
+    <string name="card_accent_sage">Шалфей</string>
+    <string name="card_accent_sky">Небесный</string>
+    <string name="card_accent_sand">Песочный</string>
+    <string name="card_accent_rose">Розовый</string>
+    <string name="card_accent_lavender">Лавандовый</string>
+    <string name="card_accent_aqua">Бирюзовый</string>
+    <string name="card_accent_sync_title">Цвет заметки (синхронизация)</string>
+    <string name="card_accent_sync_progress">Сохранение цветов…</string>
+    <string name="card_accent_sync_failed">Не удалось сохранить %1$d цвет(а). Проверьте содержимое заметок и повторите попытку.</string>
+    <string name="board_move_card">Переместить заметку</string>
+    <string name="board_position">Позиция заметки</string>
+    <string name="board_position_hint">Введите позицию от 1 до %1$d.</string>
+    <string name="board_reset_position">Сбросить позицию</string>
+    <string name="board_position_unchanged">Позиция не изменена. Выберите свободное место.</string>
+    <string name="board_position_invalid">Не удалось сохранить позицию. Проверьте содержимое заметки.</string>
+    <string name="action_select_notes">Выбрать заметки</string>
+    <string name="favorite_add">Добавить в избранное</string>
+    <string name="favorite_remove">Удалить из избранного</string>
+    <string name="favorite_undo">Отменить изменение избранного</string>
+    <string name="favorite_wait">Применяется изменение избранного…</string>
+    <string name="action_undo_editor">Отменить все изменения</string>
+    <string name="editor_changes_undone">Изменения отменены</string>
+    <string name="editor_save_failed">Не удалось сохранить заметку. Черновик сохранён.</string>
     <!-- Acknowledgments -->
     <string name="settings_acknowledgments_title">Благодарности</string>
     <string name="settings_acknowledgments_desc">Люди, которые помогли улучшить KeepNotes</string>

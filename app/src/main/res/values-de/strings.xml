@@ -18,6 +18,7 @@
     <!-- Notes List & Drawer -->
     <string name="notes_all">Alle Notizen</string>
     <string name="notes_favorites">Favoriten</string>
+    <string name="notes_other">Sonstige Notizen</string>
     <string name="notes_empty">Noch keine Notizen vorhanden.\nTippe auf +, um eine zu erstellen.</string>
     <string name="notes_empty_search">Keine Notizen entsprechen deiner Suche.</string>
     <string name="notes_empty_category">Keine Notizen in dieser Kategorie.</string>
@@ -37,7 +38,6 @@
     <string name="editor_favorite">Favorit</string>
     <string name="editor_note_not_found">Notiz nicht gefunden</string>
     <string name="editor_draft_restored">Ungespeicherter Entwurf wiederhergestellt</string>
-    <string name="editor_note_saved">Notiz gespeichert</string>
     <string name="checklist_add_item">Eintrag hinzufügen</string>
     <string name="checklist_item_hint">Listeneintrag</string>
     <string name="checklist_checked_header">Erledigt (%1$d)</string>
@@ -119,8 +119,6 @@
     <!-- Settings -->
     <string name="settings_title">Einstellungen</string>
     <string name="settings_section_notes">Notizen &amp; Editor</string>
-    <string name="settings_confirm_save_title">Speichern bestätigen</string>
-    <string name="settings_confirm_save_desc">Beim Verlassen des Editors nach dem Speichern fragen. Wenn deaktiviert, werden Änderungen automatisch gespeichert.</string>
     <string name="settings_confirm_delete_title">Löschen bestätigen</string>
     <string name="settings_confirm_delete_desc">Vor dem Löschen einer Notiz um Bestätigung bitten.</string>
     <string name="settings_confirm_duplicate_title">Duplizieren bestätigen</string>
@@ -171,6 +169,37 @@
     <string name="settings_app_version">Version %1$s</string>
     <string name="settings_server_url">Verbundener Server</string>
 
+    <!-- Local board appearance -->
+    <string name="settings_card_style_title">Kacheldesign</string>
+    <string name="card_style_soft">Weich</string>
+    <string name="card_style_outline">Kontur</string>
+    <string name="card_style_compact">Kompakt</string>
+    <string name="card_style_classic">Klassisch</string>
+    <string name="action_card_accent">Notizfarbe</string>
+    <string name="card_accent_default">Standard</string>
+    <string name="card_accent_sage">Salbei</string>
+    <string name="card_accent_sky">Himmelblau</string>
+    <string name="card_accent_sand">Sand</string>
+    <string name="card_accent_rose">Rosé</string>
+    <string name="card_accent_lavender">Lavendel</string>
+    <string name="card_accent_aqua">Türkis</string>
+    <string name="card_accent_sync_title">Notizfarbe (über Markdown synchronisiert)</string>
+    <string name="card_accent_sync_progress">Notizfarben werden gespeichert…</string>
+    <string name="card_accent_sync_failed">%1$d Notizfarbe(n) konnten nicht gespeichert werden. Prüfe den Notizinhalt und versuche es erneut.</string>
+    <string name="board_move_card">Notiz verschieben</string>
+    <string name="board_position">Notizposition</string>
+    <string name="board_position_hint">Gib eine Position von 1 bis %1$d ein.</string>
+    <string name="board_reset_position">Position zurücksetzen</string>
+    <string name="board_position_unchanged">Position unverändert. Wähle einen freien Platz.</string>
+    <string name="board_position_invalid">Position konnte nicht sicher gespeichert werden. Prüfe den Notizinhalt.</string>
+    <string name="action_select_notes">Notizen auswählen</string>
+    <string name="favorite_add">Zu Favoriten hinzufügen</string>
+    <string name="favorite_remove">Aus Favoriten entfernen</string>
+    <string name="favorite_undo">Favoritenänderung rückgängig machen</string>
+    <string name="favorite_wait">Favoritenänderung wird übernommen…</string>
+    <string name="action_undo_editor">Alle Änderungen rückgängig machen</string>
+    <string name="editor_changes_undone">Änderungen rückgängig gemacht</string>
+    <string name="editor_save_failed">Notiz konnte nicht gespeichert werden. Dein Entwurf bleibt erhalten.</string>
     <!-- Acknowledgments -->
     <string name="settings_acknowledgments_title">Danksagungen</string>
     <string name="settings_acknowledgments_desc">Menschen, die geholfen haben, KeepNotes zu verbessern</string>

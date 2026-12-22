@@ -5,6 +5,10 @@ import androidx.lifecycle.viewModelScope
 import com.keepnc.data.local.DraftStorage
 import com.keepnc.data.local.NoteDraft
 import com.keepnc.data.repository.NotesRepository
+import com.keepnc.data.repository.textRevision
+import com.keepnc.data.settings.NoteColorMetadata
+import com.keepnc.data.settings.CardAccent
+import kotlinx.coroutines.CancellationException
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,19 +48,21 @@ class EditorViewModel @Inject constructor(
     private var baselineContent: String = ""
     private var initialCategory: String = ""
     private var initialFavorite: Boolean = false
+    private var initialAccent = CardAccent.DEFAULT
+    private var openedRevision: String? = null
+    private var sessionRevision: String? = null
+    private var canEditAccent = true
 
     // Mutable note fields — the Fragment reads these to populate its views
     val title = MutableStateFlow("")
     val content = MutableStateFlow("")
     val category = MutableStateFlow("")
     val isFavorite = MutableStateFlow(false)
+    var accent: CardAccent = CardAccent.DEFAULT
+        private set
 
     /** Emits true when a previously unsaved draft was restored on editor open. */
     val hasRestoredDraft = MutableStateFlow(false)
-
-    private val _savedSnapshotVersion = MutableStateFlow(0)
-    /** Increments whenever an in-place save updates the baseline snapshot. */
-    val savedSnapshotVersion: StateFlow<Int> = _savedSnapshotVersion.asStateFlow()
 
     private val _noteDuplicated = MutableSharedFlow<Long>(extraBufferCapacity = 1)
     /** Emits the new duplicate note's local ID after duplicating the current note. */
@@ -76,6 +82,9 @@ class EditorViewModel @Inject constructor(
      * Otherwise, loads the existing note from Room (or restores unsaved draft for this note).
      */
     fun loadNote(id: Long?) {
+        // The same ViewModel survives configuration changes, including the undo baseline.
+        if (_uiState.value == EditorUiState.Editing ||
+            _uiState.value == EditorUiState.Saving || _uiState.value == EditorUiState.Saved) return
         _uiState.value = EditorUiState.Loading
 
         if (id == null || id == -1L) {
@@ -86,13 +95,19 @@ class EditorViewModel @Inject constructor(
             baselineContent = ""
             initialCategory = ""
             initialFavorite = false
+            initialAccent = CardAccent.DEFAULT
+            openedRevision = null
+            sessionRevision = null
+            accent = initialAccent
+            canEditAccent = true
 
             val draft = draftStorage.getDraft(null)
-            if (draft != null && (draft.title.isNotBlank() || draft.content.isNotBlank())) {
+            if (draft != null) {
                 title.value = draft.title
                 content.value = draft.content
                 category.value = draft.category
                 isFavorite.value = draft.isFavorite
+                accent = CardAccent.fromKey(draft.accentKey)
                 hasRestoredDraft.value = true
             } else {
                 title.value = ""
@@ -110,15 +125,21 @@ class EditorViewModel @Inject constructor(
                 val note = repository.getNoteById(id)
                 if (note != null) {
                     noteId = note.id
+                    openedRevision = note.textRevision()
+                    sessionRevision = openedRevision
+                    initialAccent = NoteColorMetadata.accent(note.content)
+                    accent = initialAccent
+                    canEditAccent = !NoteColorMetadata.split(note.content).unsupported
 
+                    val visibleContent = NoteColorMetadata.split(note.content).body
                     val titleTrimmed = note.title.trim()
-                    val firstLine = note.content.substringBefore('\n').trim()
+                    val firstLine = visibleContent.substringBefore('\n').trim()
                     val shouldStripTitle = titleTrimmed.isNotBlank() && firstLine == titleTrimmed
 
                     val finalContent = if (shouldStripTitle) {
-                        note.content.substringAfter('\n', missingDelimiterValue = "").trimStart('\r', '\n')
+                        visibleContent.substringAfter('\n', missingDelimiterValue = "").trimStart('\r', '\n')
                     } else {
-                        note.content
+                        visibleContent
                     }
 
                     initialTitle = note.title
@@ -132,13 +153,16 @@ class EditorViewModel @Inject constructor(
                         normalizeLineEndings(draft.title) != normalizeLineEndings(note.title) ||
                             normalizeLineEndings(draft.content) != normalizeLineEndings(finalContent) ||
                             draft.category != note.category ||
-                            draft.isFavorite != note.favorite
+                            draft.isFavorite != note.favorite ||
+                            (draft.accentKey != null && CardAccent.fromKey(draft.accentKey) != initialAccent)
                     )
                     if (draftDiffers) {
-                        title.value = draft!!.title
+                        sessionRevision = draft!!.baseRevision
+                        title.value = draft.title
                         content.value = draft.content
                         category.value = draft.category
                         isFavorite.value = draft.isFavorite
+                        if (canEditAccent && draft.accentKey != null) accent = CardAccent.fromKey(draft.accentKey)
                         hasRestoredDraft.value = true
                     } else {
                         if (draft != null) {
@@ -151,19 +175,23 @@ class EditorViewModel @Inject constructor(
                         hasRestoredDraft.value = false
                     }
 
-                    if (shouldStripTitle) {
-                        repository.updateNote(note.id, note.title, finalContent, note.category, note.favorite)
-                        repository.triggerBackgroundSync()
-                    }
-
                     _uiState.value = EditorUiState.Editing
                 } else {
                     _uiState.value = EditorUiState.Error(messageRes = com.keepnc.R.string.editor_note_not_found)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _uiState.value = EditorUiState.Error(message = e.message)
             }
         }
+    }
+
+    /** Stage a color change until leaving the editor, just like the other fields. */
+    fun setAccent(selected: CardAccent): Boolean {
+        if (!canEditAccent) return false
+        accent = selected
+        return true
     }
 
     /** Updates the selected category for this note. */
@@ -175,7 +203,7 @@ class EditorViewModel @Inject constructor(
 
     /**
      * Synchronizes [baselineContent] with the initial UI representation (after line-ending
-     * or checklist Markdown normalization) so exiting without user edits does not prompt.
+     * or checklist Markdown normalization) so exiting without user edits does not write.
      */
     fun syncBaselineContent(renderedContent: String) {
         baselineContent = normalizeLineEndings(renderedContent)
@@ -190,163 +218,128 @@ class EditorViewModel @Inject constructor(
         currentCategory: String,
         currentFavorite: Boolean
     ): Boolean {
-        // If it's a new blank note and nothing was entered, no changes
-        if (noteId == null &&
-            currentTitle.isBlank() &&
-            currentContent.isBlank() &&
-            currentCategory.isBlank() &&
-            !currentFavorite
-        ) {
-            return false
-        }
-        val normalizedCurrent = normalizeLineEndings(currentContent)
-        val normalizedInitial = normalizeLineEndings(initialContent)
-        val contentChanged = normalizedCurrent != normalizedInitial &&
-                normalizedCurrent != baselineContent
         return normalizeLineEndings(currentTitle) != normalizeLineEndings(initialTitle) ||
-                contentChanged ||
+                bodyChanged(currentContent) ||
                 currentCategory != initialCategory ||
-                currentFavorite != initialFavorite
+                currentFavorite != initialFavorite ||
+                accent != initialAccent
+    }
+
+    private fun bodyChanged(currentContent: String): Boolean {
+        val normalized = normalizeLineEndings(currentContent)
+        return normalized != normalizeLineEndings(initialContent) && normalized != baselineContent
     }
 
     private fun normalizeLineEndings(text: String): String =
         text.replace("\r\n", "\n").replace("\r", "\n")
 
-    /**
-     * Automatically saves current changes to local Room database and triggers server sync,
-     * without navigating away from the editor screen.
-     */
-    fun autoSave(
-        titleText: String,
-        contentText: String,
-        categoryText: String,
-        favorite: Boolean
-    ) {
-        if (titleText.isBlank() && contentText.isBlank()) {
-            return
-        }
-
-        viewModelScope.launch {
-            saveMutex.withLock {
-                try {
-                    val currentId = noteId
-                    val savedId = if (currentId == null) {
-                        val newId = repository.createNote(titleText, contentText, categoryText, favorite)
-                        noteId = newId
-                        newId
-                    } else {
-                        repository.updateNote(currentId, titleText, contentText, categoryText, favorite)
-                        currentId
-                    }
-                    initialTitle = titleText
-                    initialContent = contentText
-                    baselineContent = normalizeLineEndings(contentText)
-                    initialCategory = categoryText
-                    initialFavorite = favorite
-                    hasRestoredDraft.value = false
-
-                    draftStorage.clearDraft(currentId)
-                    draftStorage.clearDraft(savedId)
-                    draftStorage.clearDraft(null)
-                    _savedSnapshotVersion.value += 1
-
-                    repository.triggerBackgroundSync()
-                } catch (e: Exception) {
-                    // Room write succeeded; ignore transient network sync errors during auto-save
-                }
-            }
-        }
-    }
-
-    /**
-     * Persists an unsaved draft to [DraftStorage] without touching Room.
-     */
+    /** Persist the current unsaved session for recovery, without changing the note or undo baseline. */
     fun saveDraft(
         titleText: String,
         contentText: String,
         categoryText: String,
         favorite: Boolean
     ) {
-        if (titleText.isBlank() && contentText.isBlank()) {
+        title.value = titleText
+        content.value = contentText
+        category.value = categoryText
+        isFavorite.value = favorite
+        if (!hasChanges(titleText, contentText, categoryText, favorite)) {
             draftStorage.clearDraft(noteId)
             return
         }
-        draftStorage.saveDraft(
-            noteId,
-            NoteDraft(
-                title = titleText,
-                content = contentText,
-                category = categoryText,
-                isFavorite = favorite
-            )
-        )
+        draftStorage.saveDraft(noteId, currentDraft(titleText, contentText, categoryText, favorite))
     }
 
-    /**
-     * Discards the restored draft and reverts fields back to the initial Room note state.
-     */
+    private fun currentDraft(titleText: String, contentText: String, categoryText: String, favorite: Boolean) =
+        NoteDraft(titleText, contentText, categoryText, favorite, accentKey = accent.key, baseRevision = sessionRevision)
+
+    /** Restore the entire opening snapshot; no note or server write is needed. */
     fun discardDraft() {
         draftStorage.clearDraft(noteId)
-        draftStorage.clearDraft(null)
         hasRestoredDraft.value = false
         title.value = initialTitle
         content.value = initialContent
-        baselineContent = normalizeLineEndings(initialContent)
         category.value = initialCategory
         isFavorite.value = initialFavorite
+        accent = initialAccent
+        sessionRevision = openedRevision
     }
 
-    /**
-     * Saves the note locally (create or update), dispatches background server sync
-     * without blocking navigation, and immediately transitions to [EditorUiState.Saved].
-     */
+    /** Commit once, offline-first, then close. Keep the draft and stay open if saving fails. */
     fun saveNote(
         titleText: String,
         contentText: String,
         categoryText: String,
         favorite: Boolean
     ) {
-        // Don't save completely empty new notes
-        if (titleText.isBlank() && contentText.isBlank()) {
-            draftStorage.clearDraft(noteId)
-            draftStorage.clearDraft(null)
+        if (_uiState.value != EditorUiState.Editing) return
+        if (noteId == null && titleText.isBlank() && contentText.isBlank()) {
+            discardDraft()
             _uiState.value = EditorUiState.Saved
             return
         }
-
+        if (!hasChanges(titleText, contentText, categoryText, favorite)) {
+            draftStorage.clearDraft(noteId)
+            _uiState.value = EditorUiState.Saved
+            return
+        }
+        saveDraft(titleText, contentText, categoryText, favorite)
+        _uiState.value = EditorUiState.Saving
         viewModelScope.launch {
             saveMutex.withLock {
-                _uiState.value = EditorUiState.Saving
                 try {
-                    val currentId = noteId
-                    val savedId = if (currentId == null) {
-                        val newId = repository.createNote(titleText, contentText, categoryText, favorite)
-                        noteId = newId
-                        newId
-                    } else {
-                        repository.updateNote(currentId, titleText, contentText, categoryText, favorite)
-                        currentId
-                    }
-                    initialTitle = titleText
-                    initialContent = contentText
-                    baselineContent = normalizeLineEndings(contentText)
-                    initialCategory = categoryText
-                    initialFavorite = favorite
-                    hasRestoredDraft.value = false
-
-                    draftStorage.clearDraft(currentId)
-                    draftStorage.clearDraft(savedId)
-                    draftStorage.clearDraft(null)
-                    // Dispatch sync in repository background scope so editor exits immediately
+                    commitSession(titleText, contentText, categoryText, favorite)
+                    _uiState.value = EditorUiState.Saved
                     repository.triggerBackgroundSync()
-                    _uiState.value = EditorUiState.Saved
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
-                    draftStorage.clearDraft(noteId)
-                    draftStorage.clearDraft(null)
-                    _uiState.value = EditorUiState.Saved
+                    _uiState.value = EditorUiState.Error(messageRes = com.keepnc.R.string.editor_save_failed)
                 }
             }
         }
+    }
+
+    /** Shared save path for leaving and for upstream's explicit Duplicate action. */
+    private suspend fun commitSession(titleText: String, contentText: String, categoryText: String, favorite: Boolean) {
+        val currentId = noteId
+        val saved = if (currentId == null) {
+            val id = repository.createNote(titleText, contentText, categoryText, favorite, accent)
+            checkNotNull(repository.getNoteById(id))
+        } else {
+            repository.saveEditorChanges(
+                currentId,
+                titleText.takeIf { normalizeLineEndings(it) != normalizeLineEndings(initialTitle) },
+                contentText.takeIf(::bodyChanged),
+                categoryText.takeIf { it != initialCategory },
+                favorite.takeIf { it != initialFavorite },
+                accent.takeIf { it != initialAccent },
+                session = currentDraft(titleText, contentText, categoryText, favorite)
+            )
+        }
+        noteId = saved.id
+        openedRevision = saved.textRevision()
+        sessionRevision = openedRevision
+        // A conflict may result in a new local note with a distinct title.
+        initialTitle = if (currentId != null && currentId != saved.id) saved.title else titleText
+        initialContent = contentText
+        baselineContent = normalizeLineEndings(contentText)
+        initialCategory = categoryText
+        initialFavorite = favorite
+        initialAccent = accent
+        title.value = initialTitle
+        content.value = contentText
+        category.value = categoryText
+        isFavorite.value = favorite
+        hasRestoredDraft.value = false
+        draftStorage.clearDraft(currentId)
+        if (saved.id != currentId) draftStorage.clearDraft(saved.id)
+    }
+
+    /** The Fragment calls this after showing a save error. */
+    fun resumeEditing() {
+        if (_uiState.value is EditorUiState.Error) _uiState.value = EditorUiState.Editing
     }
 
     /**
@@ -362,36 +355,15 @@ class EditorViewModel @Inject constructor(
         copySuffix: String,
         fallbackTitle: String
     ) {
-        if (titleText.isBlank() && contentText.isBlank()) {
-            return
-        }
-
+        if (_uiState.value != EditorUiState.Editing || (titleText.isBlank() && contentText.isBlank())) return
+        saveDraft(titleText, contentText, categoryText, favorite)
+        _uiState.value = EditorUiState.Saving
         viewModelScope.launch {
             saveMutex.withLock {
                 try {
-                    val currentId = noteId
-                    if (currentId == null || hasChanges(titleText, contentText, categoryText, favorite)) {
-                        val savedId = if (currentId == null) {
-                            val newId = repository.createNote(titleText, contentText, categoryText, favorite)
-                            noteId = newId
-                            newId
-                        } else {
-                            repository.updateNote(currentId, titleText, contentText, categoryText, favorite)
-                            currentId
-                        }
-                        initialTitle = titleText
-                        initialContent = contentText
-                        baselineContent = normalizeLineEndings(contentText)
-                        initialCategory = categoryText
-                        initialFavorite = favorite
-                        hasRestoredDraft.value = false
-
-                        draftStorage.clearDraft(currentId)
-                        draftStorage.clearDraft(savedId)
-                        draftStorage.clearDraft(null)
-                        _savedSnapshotVersion.value += 1
+                    if (noteId == null || hasChanges(titleText, contentText, categoryText, favorite)) {
+                        commitSession(titleText, contentText, categoryText, favorite)
                     }
-
                     val duplicateTitle = NotesRepository.buildDuplicateTitle(
                         originalTitle = titleText,
                         copySuffix = copySuffix,
@@ -401,13 +373,16 @@ class EditorViewModel @Inject constructor(
                         title = duplicateTitle,
                         content = contentText,
                         category = categoryText,
-                        favorite = false
+                        favorite = false,
+                        accent = accent
                     )
-
                     repository.triggerBackgroundSync()
+                    _uiState.value = EditorUiState.Editing
                     _noteDuplicated.emit(duplicateId)
-                } catch (_: Exception) {
-                    // Preserve editor state on unexpected storage errors
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _uiState.value = EditorUiState.Error(messageRes = com.keepnc.R.string.editor_save_failed)
                 }
             }
         }

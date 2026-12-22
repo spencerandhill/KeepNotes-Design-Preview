@@ -18,6 +18,7 @@
     <!-- Notes List & Drawer -->
     <string name="notes_all">Todas as notas</string>
     <string name="notes_favorites">Favoritos</string>
+    <string name="notes_other">Outras notas</string>
     <string name="notes_empty">Nenhuma nota ainda.\nToque em + para criar uma.</string>
     <string name="notes_empty_search">Nenhuma nota corresponde à pesquisa.</string>
     <string name="notes_empty_category">Nenhuma nota nesta categoria.</string>
@@ -37,7 +38,6 @@
     <string name="editor_favorite">Favorito</string>
     <string name="editor_note_not_found">Nota não encontrada</string>
     <string name="editor_draft_restored">Rascunho não guardado restaurado</string>
-    <string name="editor_note_saved">Nota guardada</string>
     <string name="checklist_add_item">Adicionar item</string>
     <string name="checklist_item_hint">Item da lista</string>
     <string name="checklist_checked_header">Concluídos (%1$d)</string>
@@ -119,8 +119,6 @@
     <!-- Settings -->
     <string name="settings_title">Definições</string>
     <string name="settings_section_notes">Notas e editor</string>
-    <string name="settings_confirm_save_title">Confirmação ao guardar</string>
-    <string name="settings_confirm_save_desc">Pedir confirmação ao sair do editor. Se desativado, as alterações são guardadas automaticamente.</string>
     <string name="settings_confirm_delete_title">Confirmação ao eliminar</string>
     <string name="settings_confirm_delete_desc">Pedir confirmação antes de eliminar uma nota.</string>
     <string name="settings_confirm_duplicate_title">Confirmação ao duplicar</string>
@@ -171,6 +169,37 @@
     <string name="settings_app_version">Versão %1$s</string>
     <string name="settings_server_url">Servidor ligado</string>
 
+    <!-- Local board appearance -->
+    <string name="settings_card_style_title">Estilo dos cartões</string>
+    <string name="card_style_soft">Suave</string>
+    <string name="card_style_outline">Contorno</string>
+    <string name="card_style_compact">Compacto</string>
+    <string name="card_style_classic">Clássico</string>
+    <string name="action_card_accent">Cor da nota</string>
+    <string name="card_accent_default">Padrão</string>
+    <string name="card_accent_sage">Sálvia</string>
+    <string name="card_accent_sky">Azul-céu</string>
+    <string name="card_accent_sand">Areia</string>
+    <string name="card_accent_rose">Rosa</string>
+    <string name="card_accent_lavender">Lavanda</string>
+    <string name="card_accent_aqua">Turquesa</string>
+    <string name="card_accent_sync_title">Cor da nota (sincronizada)</string>
+    <string name="card_accent_sync_progress">Guardando cores…</string>
+    <string name="card_accent_sync_failed">Não foi possível guardar %1$d cores. Verifique o conteúdo das notas e tente novamente.</string>
+    <string name="board_move_card">Mover nota</string>
+    <string name="board_position">Posição da nota</string>
+    <string name="board_position_hint">Introduza uma posição de 1 a %1$d.</string>
+    <string name="board_reset_position">Repor posição</string>
+    <string name="board_position_unchanged">Posição inalterada. Escolha um lugar livre.</string>
+    <string name="board_position_invalid">Não foi possível guardar a posição. Verifique o conteúdo.</string>
+    <string name="action_select_notes">Selecionar notas</string>
+    <string name="favorite_add">Adicionar aos favoritos</string>
+    <string name="favorite_remove">Remover dos favoritos</string>
+    <string name="favorite_undo">Desfazer alteração de favorito</string>
+    <string name="favorite_wait">A aplicar alteração de favorito…</string>
+    <string name="action_undo_editor">Desfazer todas as alterações</string>
+    <string name="editor_changes_undone">Alterações desfeitas</string>
+    <string name="editor_save_failed">Não foi possível guardar a nota. O rascunho foi mantido.</string>
     <!-- Acknowledgments -->
     <string name="settings_acknowledgments_title">Agradecimentos</string>
     <string name="settings_acknowledgments_desc">Pessoas que ajudaram a melhorar o KeepNotes</string>

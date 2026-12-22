@@ -5,6 +5,7 @@ import com.keepnc.BuildConfig
 import com.keepnc.data.auth.TokenStorage
 import com.keepnc.data.settings.AppLanguage
 import com.keepnc.data.settings.AppTheme
+import com.keepnc.data.settings.CardStyle
 import com.keepnc.data.settings.FontSizePreset
 import com.keepnc.data.settings.SettingsStorage
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -22,13 +23,13 @@ class SettingsViewModel @Inject constructor(
     private val tokenStorage: TokenStorage
 ) : ViewModel() {
 
-    val confirmSaveOnExit: StateFlow<Boolean> = settingsStorage.confirmSaveOnExit
     val confirmDeleteNote: StateFlow<Boolean> = settingsStorage.confirmDeleteNote
     val confirmDuplicateNote: StateFlow<Boolean> = settingsStorage.confirmDuplicateNote
     val moveCheckedToBottom: StateFlow<Boolean> = settingsStorage.moveCheckedToBottom
     val strikethroughCheckedInMarkdown: StateFlow<Boolean> =
         settingsStorage.strikethroughCheckedInMarkdown
     val showShareInNextcloud: StateFlow<Boolean> = settingsStorage.showShareInNextcloud
+    val cardStyle: StateFlow<CardStyle> = settingsStorage.cardStyle
     val appTheme: StateFlow<AppTheme> = settingsStorage.appTheme
     val editorFontSize: StateFlow<FontSizePreset> = settingsStorage.editorFontSize
     val cardFontSize: StateFlow<FontSizePreset> = settingsStorage.cardFontSize
@@ -39,10 +40,6 @@ class SettingsViewModel @Inject constructor(
 
     val appVersion: String
         get() = BuildConfig.VERSION_NAME
-
-    fun setConfirmSaveOnExit(enabled: Boolean) {
-        settingsStorage.setConfirmSaveOnExit(enabled)
-    }
 
     fun setConfirmDeleteNote(enabled: Boolean) {
         settingsStorage.setConfirmDeleteNote(enabled)
@@ -62,6 +59,10 @@ class SettingsViewModel @Inject constructor(
 
     fun setShowShareInNextcloud(enabled: Boolean) {
         settingsStorage.setShowShareInNextcloud(enabled)
+    }
+
+    fun setCardStyle(style: CardStyle) {
+        settingsStorage.setCardStyle(style)
     }
 
     fun setAppTheme(theme: AppTheme) {

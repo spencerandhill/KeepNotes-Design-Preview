@@ -3,6 +3,8 @@ package com.keepnc.data.local
 import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
  * The single Room database for the app.
@@ -16,7 +18,7 @@ import androidx.room.TypeConverters
  */
 @Database(
     entities = [NoteEntity::class],
-    version = 1,
+    version = 3,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -25,5 +27,17 @@ abstract class AppDatabase : RoomDatabase() {
 
     companion object {
         const val DATABASE_NAME = "keepnc_db"
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE notes ADD COLUMN editBaseRevision TEXT")
+                db.execSQL("ALTER TABLE notes ADD COLUMN editBaseFavorite INTEGER")
+            }
+        }
+
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE notes ADD COLUMN created INTEGER")
+            }
+        }
     }
 }

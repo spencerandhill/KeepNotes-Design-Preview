@@ -204,19 +204,4 @@
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent" />
 
-    <!-- Bottom Right: Preview/Edit Mode Toggle FAB (left of fab_more) -->
-    <com.google.android.material.floatingactionbutton.FloatingActionButton
-        android:id="@+id/fab_mode"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginEnd="12dp"
-        android:layout_marginBottom="16dp"
-        android:contentDescription="@string/editor_preview"
-        app:srcCompat="@drawable/ic_preview"
-        app:tint="?attr/colorOnSurfaceVariant"
-        app:backgroundTint="?attr/colorSurfaceContainerHigh"
-        app:elevation="4dp"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintEnd_toStartOf="@id/fab_more" />
-
 </androidx.constraintlayout.widget.ConstraintLayout>

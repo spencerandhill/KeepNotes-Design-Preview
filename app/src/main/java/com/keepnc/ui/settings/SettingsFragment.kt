@@ -15,6 +15,7 @@ import com.keepnc.R
 import com.keepnc.data.auth.BiometricAuthHelper
 import com.keepnc.data.settings.AppLanguage
 import com.keepnc.data.settings.AppTheme
+import com.keepnc.data.settings.CardStyle
 import com.keepnc.data.settings.FontSizePreset
 import com.keepnc.databinding.FragmentSettingsBinding
 import dagger.hilt.android.AndroidEntryPoint
@@ -51,10 +52,6 @@ class SettingsFragment : Fragment() {
     }
 
     private fun setupClickListeners() {
-        binding.rowConfirmSave.setOnClickListener {
-            viewModel.setConfirmSaveOnExit(!binding.switchConfirmSave.isChecked)
-        }
-
         binding.rowConfirmDelete.setOnClickListener {
             viewModel.setConfirmDeleteNote(!binding.switchConfirmDelete.isChecked)
         }
@@ -74,6 +71,8 @@ class SettingsFragment : Fragment() {
         binding.rowShowShareInNextcloud.setOnClickListener {
             viewModel.setShowShareInNextcloud(!binding.switchShowShareInNextcloud.isChecked)
         }
+
+        binding.rowCardStyle.setOnClickListener { showCardStyleDialog() }
 
         binding.rowAppTheme.setOnClickListener {
             showThemeDialog()
@@ -140,6 +139,19 @@ class SettingsFragment : Fragment() {
                 navController.navigate(R.id.action_settingsFragment_to_acknowledgmentsFragment)
             }
         }
+    }
+
+    private fun showCardStyleDialog() {
+        val styles = CardStyle.entries
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.settings_card_style_title)
+            .setSingleChoiceItems(styles.map { getString(it.labelRes) }.toTypedArray(),
+                styles.indexOf(viewModel.cardStyle.value)) { dialog, which ->
+                viewModel.setCardStyle(styles[which])
+                dialog.dismiss()
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
     }
 
     private fun showThemeDialog() {
@@ -212,11 +224,6 @@ class SettingsFragment : Fragment() {
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
-                    viewModel.confirmSaveOnExit.collect { isChecked ->
-                        binding.switchConfirmSave.isChecked = isChecked
-                    }
-                }
-                launch {
                     viewModel.confirmDeleteNote.collect { isChecked ->
                         binding.switchConfirmDelete.isChecked = isChecked
                     }
@@ -239,6 +246,11 @@ class SettingsFragment : Fragment() {
                 launch {
                     viewModel.showShareInNextcloud.collect { isChecked ->
                         binding.switchShowShareInNextcloud.isChecked = isChecked
+                    }
+                }
+                launch {
+                    viewModel.cardStyle.collect { style ->
+                        binding.tvCardStyleValue.text = getString(style.labelRes)
                     }
                 }
                 launch {

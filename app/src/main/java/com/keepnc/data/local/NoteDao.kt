@@ -19,25 +19,29 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface NoteDao {
 
-    /** All non-deleted notes, pinned first, then by last-modified descending. */
-    @Query("SELECT * FROM notes WHERE syncStatus != 'PENDING_DELETE' ORDER BY favorite DESC, modified DESC")
+    /** All non-deleted notes. BoardOrdering computes the display order. */
+    @Query("SELECT * FROM notes WHERE syncStatus != 'PENDING_DELETE' ORDER BY favorite DESC, id DESC")
     fun getAllNotes(): Flow<List<NoteEntity>>
 
     /** Notes filtered by category. */
-    @Query("SELECT * FROM notes WHERE syncStatus != 'PENDING_DELETE' AND category = :category ORDER BY favorite DESC, modified DESC")
+    @Query("SELECT * FROM notes WHERE syncStatus != 'PENDING_DELETE' AND category = :category ORDER BY favorite DESC, id DESC")
     fun getNotesByCategory(category: String): Flow<List<NoteEntity>>
 
     /** Only pinned (favorite) notes. */
-    @Query("SELECT * FROM notes WHERE syncStatus != 'PENDING_DELETE' AND favorite = 1 ORDER BY modified DESC")
+    @Query("SELECT * FROM notes WHERE syncStatus != 'PENDING_DELETE' AND favorite = 1 ORDER BY id DESC")
     fun getFavorites(): Flow<List<NoteEntity>>
 
     /** Full-text search across title and content. */
-    @Query("SELECT * FROM notes WHERE syncStatus != 'PENDING_DELETE' AND (title LIKE '%' || :query || '%' OR content LIKE '%' || :query || '%') ORDER BY modified DESC")
+    @Query("SELECT * FROM notes WHERE syncStatus != 'PENDING_DELETE' AND (title LIKE '%' || :query || '%' OR content LIKE '%' || :query || '%') ORDER BY id DESC")
     fun searchNotes(query: String): Flow<List<NoteEntity>>
 
     /** Distinct non-empty categories, sorted alphabetically — used to populate the drawer. */
     @Query("SELECT DISTINCT category FROM notes WHERE syncStatus != 'PENDING_DELETE' AND category != '' ORDER BY category")
     fun getCategories(): Flow<List<String>>
+
+    /** One local inventory for sync, including pending deletes and unsent edits. */
+    @Query("SELECT * FROM notes WHERE serverId IS NOT NULL ORDER BY id ASC")
+    suspend fun getSyncSnapshot(): List<NoteEntity>
 
     /** Look up all local notes with a given server-side ID (used for deduplication during sync). */
     @Query("SELECT * FROM notes WHERE serverId = :serverId ORDER BY id ASC")
@@ -52,7 +56,7 @@ interface NoteDao {
     suspend fun getNoteById(id: Long): NoteEntity?
 
     /** Notes that were edited locally and haven't been pushed yet. */
-    @Query("SELECT * FROM notes WHERE syncStatus = 'DIRTY'")
+    @Query("SELECT * FROM notes WHERE syncStatus NOT IN ('SYNCED', 'PENDING_DELETE')")
     suspend fun getDirtyNotes(): List<NoteEntity>
 
     /** Notes marked for deletion that exist on the server. */
@@ -65,6 +69,29 @@ interface NoteDao {
     @Update
     suspend fun update(note: NoteEntity)
 
+    /** Atomically apply a remote document only if no local edit/delete has been queued. */
+    @Query("""
+        UPDATE notes SET title = :title, content = :content, category = :category,
+            favorite = :favorite, etag = :etag, modified = :modified, created = :created
+        WHERE id = :id AND serverId = :serverId AND syncStatus = 'SYNCED'
+    """)
+    suspend fun updateSyncedFromServer(
+        id: Long, serverId: Long, title: String, content: String, category: String,
+        favorite: Boolean, etag: String?, modified: Long, created: Long?
+    )
+
+    /** Learn a creation date from the server index without fetching the Markdown body. */
+    @Query("UPDATE notes SET created = :created WHERE id = :id AND created IS NULL")
+    suspend fun rememberCreationDate(id: Long, created: Long)
+
+    /** Only delete synced cache rows; pending changes must survive a remote refresh. */
+    @Query("DELETE FROM notes WHERE id IN (:ids) AND syncStatus = 'SYNCED'")
+    suspend fun deleteSyncedByIds(ids: List<Long>)
+
+    /** Apply a complete local reorder atomically. */
+    @Update
+    suspend fun updateAll(notes: List<NoteEntity>)
+
     @Delete
     suspend fun delete(note: NoteEntity)
 
@@ -74,28 +101,6 @@ interface NoteDao {
     /** Clean up notes that were created locally, never pushed, and are now marked for deletion. */
     @Query("DELETE FROM notes WHERE serverId IS NULL AND syncStatus = 'PENDING_DELETE'")
     suspend fun deletePureLocalPendingDeletes()
-
-    /**
-     * Deletes all SYNCED notes whose [serverId] is NOT in [serverIds].
-     * Called during sync to remove notes the user deleted on the server.
-     *
-     * We only touch SYNCED notes — DIRTY notes (locally edited) are intentionally
-     * left alone; they'll be pushed to the server in the next sync cycle.
-     *
-     * Room supports IN/NOT IN with a List/Set parameter automatically.
-     * The [serverIds] list must be non-empty; use [deleteAllSynced] when the
-     * server returns an empty list.
-     */
-    @Query("DELETE FROM notes WHERE syncStatus = 'SYNCED' AND serverId IS NOT NULL AND serverId NOT IN (:serverIds)")
-    suspend fun deleteSyncedNotesNotIn(serverIds: List<Long>)
-
-    /**
-     * Deletes ALL SYNCED notes. Used when the server returns an empty note list
-     * (user deleted everything remotely). DIRTY notes are preserved so they can
-     * still be pushed.
-     */
-    @Query("DELETE FROM notes WHERE syncStatus = 'SYNCED'")
-    suspend fun deleteAllSynced()
 
     /**
      * Deletes ALL notes from the database. Used when logging out or switching accounts.

@@ -3,6 +3,11 @@ package com.keepnc.ui.notes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.keepnc.data.repository.NotesRepository
+import com.keepnc.data.local.NoteEntity
+import com.keepnc.data.settings.CardAccent
+import com.keepnc.data.settings.BoardOrdering
+import com.keepnc.data.settings.NoteColorMetadata
+import com.keepnc.data.repository.BoardOrderResult
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -47,11 +52,18 @@ class NotesViewModel @Inject constructor(
     @OptIn(ExperimentalCoroutinesApi::class)
     val uiState: StateFlow<NotesUiState> = _filter
         .flatMapLatest { filter ->
-            when (filter) {
-                is NotesFilter.All -> repository.getAllNotes()
-                is NotesFilter.Favorites -> repository.getFavorites()
-                is NotesFilter.ByCategory -> repository.getNotesByCategory(filter.category)
-                is NotesFilter.Search -> repository.searchNotes(filter.query)
+            // Order the full board BEFORE filtering. A category/search must not recalculate
+            // reservations using just a subset of the notes.
+            repository.getAllNotes().map { all ->
+                BoardOrdering.sort(all).filter { note ->
+                    when (filter) {
+                        is NotesFilter.All -> true
+                        is NotesFilter.Favorites -> note.favorite
+                        is NotesFilter.ByCategory -> note.category == filter.category
+                        is NotesFilter.Search -> note.title.contains(filter.query, ignoreCase = true) ||
+                            NoteColorMetadata.split(note.content).body.contains(filter.query, ignoreCase = true)
+                    }
+                }
             }
         }
         .map { notes ->
@@ -102,6 +114,19 @@ class NotesViewModel @Inject constructor(
         }
     }
 
+    /** Back closes contextual selection first, then clears an active search. */
+    internal fun handleBoardBack(): BoardBackAction = when {
+        _selectedNoteIds.value.isNotEmpty() -> {
+            clearSelection()
+            BoardBackAction.CLEARED_SELECTION
+        }
+        _filter.value is NotesFilter.Search -> {
+            setSearchQuery("")
+            BoardBackAction.CLEARED_SEARCH
+        }
+        else -> BoardBackAction.DEFAULT
+    }
+
     fun toggleSelection(noteId: Long) {
         val current = _selectedNoteIds.value
         _selectedNoteIds.value = if (noteId in current) {
@@ -109,6 +134,41 @@ class NotesViewModel @Inject constructor(
         } else {
             current + noteId
         }
+    }
+
+    /** The repository owns the undo timer so it also works across screen recreation. */
+    val pendingFavorites = repository.pendingFavorites
+    val favoriteErrors = repository.favoriteErrors
+
+    fun toggleNoteFavorite(id: Long, actual: Boolean) = repository.toggleNoteFavorite(id, actual)
+
+    suspend fun setSyncedCardAccent(ids: Set<Long>, accent: CardAccent): Set<Long> {
+        val failed = ids.filterNot { repository.setCardAccent(it, accent) }.toSet()
+        _selectedNoteIds.value = failed
+        repository.triggerBackgroundSync()
+        return failed
+    }
+
+    suspend fun moveBoardNote(from: Long, to: Long, after: Boolean): BoardOrderResult =
+        repository.moveBoardNote(from, to, after).also { syncBoardChange(it) }
+
+    suspend fun setBoardPosition(id: Long, slot: Int): BoardOrderResult =
+        repository.setBoardPosition(id, slot).also { syncBoardChange(it) }
+
+    suspend fun commitBoardPreview(expectedGroup: List<NoteEntity>, id: Long, slot: Int, now: Long): BoardOrderResult =
+        repository.commitBoardPreview(expectedGroup, id, slot, now).also { syncBoardChange(it) }
+
+    suspend fun resetBoardPosition(id: Long): BoardOrderResult =
+        repository.resetBoardPosition(id).also { syncBoardChange(it) }
+
+    private fun syncBoardChange(result: BoardOrderResult) {
+        if (result == BoardOrderResult.SAVED) repository.triggerBackgroundSync()
+    }
+
+    /** A note can leave a filtered board immediately when its favorite is removed. */
+    fun retainSelection(visibleIds: Set<Long>) {
+        val selected = _selectedNoteIds.value
+        if (selected.any { it !in visibleIds }) _selectedNoteIds.value = selected.intersect(visibleIds)
     }
 
     fun clearSelection() {
@@ -181,3 +241,5 @@ class NotesViewModel @Inject constructor(
         syncNotes()
     }
 }
+
+internal enum class BoardBackAction { CLEARED_SELECTION, CLEARED_SEARCH, DEFAULT }

@@ -1,12 +1,15 @@
 package com.keepnc.data.remote
 
 import com.keepnc.data.remote.dto.NoteCreateRequest
+import com.keepnc.data.remote.dto.NoteContentUpdateRequest
 import com.keepnc.data.remote.dto.NoteDto
+import com.keepnc.data.remote.dto.NoteSummaryDto
 import com.keepnc.data.remote.dto.NotesSettingsDto
 import com.keepnc.data.remote.dto.NoteUpdateRequest
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
+import retrofit2.http.Header
 import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Path
@@ -30,6 +33,10 @@ interface NotesApi {
     @GET("notes")
     suspend fun getNotes(): List<NoteDto>
 
+    /** Complete server inventory (no Markdown bodies or pagination). */
+    @GET("notes?exclude=content")
+    suspend fun getNoteIndex(): List<NoteSummaryDto>
+
     /** Fetch a single note by server ID. */
     @GET("notes/{id}")
     suspend fun getNote(@Path("id") id: Long): NoteDto
@@ -42,7 +49,16 @@ interface NotesApi {
     @PUT("notes/{id}")
     suspend fun updateNote(
         @Path("id") id: Long,
-        @Body note: NoteUpdateRequest
+        @Body note: NoteUpdateRequest,
+        @Header("If-Match") etag: String? = null
+    ): NoteDto
+
+    /** Metadata-only update against the latest known content, protected from a concurrent edit. */
+    @PUT("notes/{id}")
+    suspend fun updateNoteContent(
+        @Path("id") id: Long,
+        @Header("If-Match") etag: String,
+        @Body note: NoteContentUpdateRequest
     ): NoteDto
 
     /** Delete a note permanently. Returns 200 with no body on success. */

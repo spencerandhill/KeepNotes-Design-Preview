@@ -18,6 +18,7 @@
     <!-- Notes List & Drawer -->
     <string name="notes_all">Todas las notas</string>
     <string name="notes_favorites">Favoritas</string>
+    <string name="notes_other">Otras notas</string>
     <string name="notes_empty">Aún no hay notas.\nToca + para crear una.</string>
     <string name="notes_empty_search">No se encontraron notas.</string>
     <string name="notes_empty_category">No hay notas en esta categoría.</string>
@@ -37,7 +38,6 @@
     <string name="editor_favorite">Favorita</string>
     <string name="editor_note_not_found">Nota no encontrada</string>
     <string name="editor_draft_restored">Borrador no guardado restaurado</string>
-    <string name="editor_note_saved">Nota guardada</string>
     <string name="checklist_add_item">Añadir elemento</string>
     <string name="checklist_item_hint">Elemento de la lista</string>
     <string name="checklist_checked_header">Completados (%1$d)</string>
@@ -119,8 +119,6 @@
     <!-- Settings -->
     <string name="settings_title">Ajustes</string>
     <string name="settings_section_notes">Notas y editor</string>
-    <string name="settings_confirm_save_title">Confirmar al guardar</string>
-    <string name="settings_confirm_save_desc">Preguntar si se guardan los cambios al salir del editor. Si se desactiva, los cambios se guardan automáticamente.</string>
     <string name="settings_confirm_delete_title">Confirmar al eliminar</string>
     <string name="settings_confirm_delete_desc">Pedir confirmación antes de eliminar una nota.</string>
     <string name="settings_confirm_duplicate_title">Confirmar al duplicar</string>
@@ -171,6 +169,37 @@
     <string name="settings_app_version">Versión %1$s</string>
     <string name="settings_server_url">Servidor conectado</string>
 
+    <!-- Local board appearance -->
+    <string name="settings_card_style_title">Estilo de tarjetas</string>
+    <string name="card_style_soft">Suave</string>
+    <string name="card_style_outline">Contorno</string>
+    <string name="card_style_compact">Compacto</string>
+    <string name="card_style_classic">Clásico</string>
+    <string name="action_card_accent">Color de nota</string>
+    <string name="card_accent_default">Predeterminado</string>
+    <string name="card_accent_sage">Salvia</string>
+    <string name="card_accent_sky">Azul cielo</string>
+    <string name="card_accent_sand">Arena</string>
+    <string name="card_accent_rose">Rosa</string>
+    <string name="card_accent_lavender">Lavanda</string>
+    <string name="card_accent_aqua">Aguamarina</string>
+    <string name="card_accent_sync_title">Color de nota (sincronizado)</string>
+    <string name="card_accent_sync_progress">Guardando colores…</string>
+    <string name="card_accent_sync_failed">No se pudieron guardar %1$d colores. Comprueba el contenido de las notas e inténtalo de nuevo.</string>
+    <string name="board_move_card">Mover nota</string>
+    <string name="board_position">Posición de la nota</string>
+    <string name="board_position_hint">Introduce una posición del 1 al %1$d.</string>
+    <string name="board_reset_position">Restablecer posición</string>
+    <string name="board_position_unchanged">Posición sin cambios. Elige un espacio libre.</string>
+    <string name="board_position_invalid">No se pudo guardar la posición. Comprueba el contenido.</string>
+    <string name="action_select_notes">Seleccionar notas</string>
+    <string name="favorite_add">Añadir a favoritos</string>
+    <string name="favorite_remove">Quitar de favoritos</string>
+    <string name="favorite_undo">Deshacer cambio de favorito</string>
+    <string name="favorite_wait">Aplicando cambio de favorito…</string>
+    <string name="action_undo_editor">Deshacer todos los cambios</string>
+    <string name="editor_changes_undone">Cambios deshechos</string>
+    <string name="editor_save_failed">No se pudo guardar la nota. Se conserva el borrador.</string>
     <!-- Acknowledgments -->
     <string name="settings_acknowledgments_title">Agradecimientos</string>
     <string name="settings_acknowledgments_desc">Personas que ayudaron a mejorar KeepNotes</string>

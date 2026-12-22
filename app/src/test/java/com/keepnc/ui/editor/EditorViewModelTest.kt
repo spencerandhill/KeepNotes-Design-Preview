@@ -9,10 +9,14 @@ import com.keepnc.data.local.SyncStatus
 import com.keepnc.data.remote.NotesApi
 import com.keepnc.data.remote.dto.NoteCreateRequest
 import com.keepnc.data.remote.dto.NoteDto
+import com.keepnc.data.remote.dto.NoteSummaryDto
 import com.keepnc.data.remote.dto.NotesSettingsDto
 import com.keepnc.data.remote.dto.NoteUpdateRequest
+import com.keepnc.data.repository.textRevision
 import com.keepnc.data.repository.NotesRepository
 import com.keepnc.data.settings.SettingsStorage
+import com.keepnc.data.settings.CardAccent
+import com.keepnc.data.settings.NoteColorMetadata
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -70,7 +74,68 @@ class EditorViewModelTest {
     }
 
     @Test
-    fun `when first line matches title, it is stripped and saved immediately`() = runTest {
+    fun `editor stages color until exit and commits it without touching text or modification date`() = runTest {
+        val note = NoteEntity(id = 1L, serverId = 101L, title = "Title",
+            content = NoteColorMetadata.create("Original", 10000L, "web", CardAccent.SAGE),
+            category = "Work", favorite = true, modified = 10L, syncStatus = SyncStatus.SYNCED)
+        fakeDao.notes[note.id] = note
+        viewModel.loadNote(note.id)
+        advanceUntilIdle()
+        assertTrue(viewModel.setAccent(CardAccent.SKY))
+        viewModel.saveDraft("Title", "Original", "Work", true)
+        assertEquals(note, fakeDao.notes[note.id])
+        assertTrue(viewModel.hasChanges(note.title, "Original", note.category, note.favorite))
+        val reopened = EditorViewModel(repository, fakeDraftStorage)
+        reopened.loadNote(note.id)
+        advanceUntilIdle()
+        assertEquals(CardAccent.SKY, reopened.accent)
+        assertTrue(reopened.hasRestoredDraft.value)
+        reopened.saveNote("Title", "Original", "Work", true)
+        advanceUntilIdle()
+        val saved = fakeDao.notes[note.id]!!
+        assertEquals(CardAccent.SKY, NoteColorMetadata.accent(saved.content))
+        assertEquals("Original", NoteColorMetadata.split(saved.content).body)
+        assertEquals(note.modified, saved.modified)
+        assertEquals(note.title, saved.title)
+        assertEquals(note.category, saved.category)
+        assertEquals(note.favorite, saved.favorite)
+        assertEquals(SyncStatus.COLOR_DIRTY, saved.syncStatus)
+        assertFalse(fakeDraftStorage.hasDraft(note.id))
+        assertEquals(EditorUiState.Saved, reopened.uiState.value)
+    }
+
+    @Test
+    fun `new note can choose a color before saving and restore it from a draft`() = runTest {
+        viewModel.loadNote(null)
+        assertTrue(viewModel.setAccent(CardAccent.ROSE))
+        assertTrue(fakeDao.notes.isEmpty())
+        viewModel.saveDraft("Title", "New text", "", false)
+        val reopened = EditorViewModel(repository, fakeDraftStorage)
+        reopened.loadNote(null)
+        assertEquals(CardAccent.ROSE, reopened.accent)
+        reopened.saveNote("Title", "New text", "", false)
+        advanceUntilIdle()
+        val created = fakeDao.notes.values.single()
+        assertEquals(CardAccent.ROSE, NoteColorMetadata.accent(created.content))
+        assertEquals("New text", NoteColorMetadata.split(created.content).body)
+        assertEquals("android", NoteColorMetadata.split(created.content).metadata?.createdBy)
+    }
+
+    @Test
+    fun `editor refuses color change on an unsupported metadata header`() = runTest {
+        val body = "<!-- ncnotes:metadata v99\nfuture=value\n-->\n\nText"
+        val note = NoteEntity(id = 1L, serverId = 101L, title = "Title", content = body,
+            syncStatus = SyncStatus.SYNCED)
+        fakeDao.notes[note.id] = note
+        viewModel.loadNote(note.id)
+        advanceUntilIdle()
+        assertFalse(viewModel.setAccent(CardAccent.SAGE))
+        assertEquals(body, fakeDao.notes[note.id]?.content)
+        assertEquals(CardAccent.DEFAULT, viewModel.accent)
+    }
+
+    @Test
+    fun `when first line matches title, it is hidden without a database write`() = runTest {
         val note = NoteEntity(
             id = 1L,
             serverId = 101L,
@@ -91,10 +156,8 @@ class EditorViewModelTest {
         assertEquals("Groceries", viewModel.category.value)
         assertTrue(viewModel.isFavorite.value)
 
-        // Database should be updated immediately with stripped content and synced
-        val updatedNote = fakeDao.notes[1L]!!
-        assertEquals("- [ ] Milk\n- [ ] Bread", updatedNote.content)
-        assertEquals(SyncStatus.SYNCED, updatedNote.syncStatus)
+        // Opening a note must never rewrite it.
+        assertEquals(note, fakeDao.notes[1L])
 
         // hasChanges should be false because no user edits have been made
         assertFalse(
@@ -108,7 +171,7 @@ class EditorViewModelTest {
     }
 
     @Test
-    fun `when single line note matches title, content becomes empty and saved`() = runTest {
+    fun `when single line note matches title, body is hidden without saving`() = runTest {
         val note = NoteEntity(
             id = 2L,
             serverId = 102L,
@@ -126,9 +189,7 @@ class EditorViewModelTest {
         assertEquals("Quick Note", viewModel.title.value)
         assertEquals("", viewModel.content.value)
 
-        val updatedNote = fakeDao.notes[2L]!!
-        assertEquals("", updatedNote.content)
-        assertEquals(SyncStatus.SYNCED, updatedNote.syncStatus)
+        assertEquals(note, fakeDao.notes[2L])
 
         assertFalse(
             viewModel.hasChanges(
@@ -305,44 +366,29 @@ class EditorViewModelTest {
     }
 
     @Test
-    fun `autoSave saves note immediately to Room and clears draft without navigating`() = runTest {
-        val note = NoteEntity(
-            id = 5L,
-            title = "Original Title",
-            content = "Original Content"
-        )
-        fakeDao.notes[5L] = note
-        fakeDraftStorage.saveDraft(
-            5L,
-            NoteDraft(
-                title = "AutoSave Title",
-                content = "AutoSave Content",
-                category = "Ideas",
-                isFavorite = true
-            )
-        )
-
-        viewModel.loadNote(5L)
+    fun `undo restores title text category favorite color and checklist without any note write`() = runTest {
+        val note = NoteEntity(id = 5L, title = "Original", content = NoteColorMetadata.create(
+            "- [ ] One\n- [x] Two", 10000, "android", CardAccent.SAGE), category = "Work", favorite = false)
+        fakeDao.notes[note.id] = note
+        viewModel.loadNote(note.id)
         advanceUntilIdle()
-
-        viewModel.autoSave(
-            titleText = "AutoSave Title",
-            contentText = "AutoSave Content",
-            categoryText = "Ideas",
-            favorite = true
-        )
+        assertTrue(viewModel.setAccent(CardAccent.ROSE))
+        viewModel.setCategory("Ideas")
+        viewModel.toggleFavorite()
+        viewModel.saveDraft("Changed", "- [x] One\n- [ ] New", "Ideas", true)
+        assertEquals(note, fakeDao.notes[note.id])
+        assertTrue(fakeDraftStorage.hasDraft(note.id))
+        viewModel.discardDraft()
+        assertEquals("Original", viewModel.title.value)
+        assertEquals("- [ ] One\n- [x] Two", viewModel.content.value)
+        assertEquals("Work", viewModel.category.value)
+        assertFalse(viewModel.isFavorite.value)
+        assertEquals(CardAccent.SAGE, viewModel.accent)
+        assertFalse(fakeDraftStorage.hasDraft(note.id))
+        viewModel.saveNote("Original", "- [ ] One\n- [x] Two", "Work", false)
         advanceUntilIdle()
-
-        val updatedNote = fakeDao.notes[5L]!!
-        assertEquals("AutoSave Title", updatedNote.title)
-        assertEquals("AutoSave Content", updatedNote.content)
-        assertEquals("Ideas", updatedNote.category)
-        assertTrue(updatedNote.favorite)
-
-        // Draft should be cleared
-        assertFalse(fakeDraftStorage.hasDraft(5L))
-        // uiState should remain Editing (NOT Saved, which would pop backstack)
-        assertEquals(EditorUiState.Editing, viewModel.uiState.value)
+        assertEquals(note, fakeDao.notes[note.id])
+        assertEquals(EditorUiState.Saved, viewModel.uiState.value)
     }
 
     @Test
@@ -395,9 +441,11 @@ class EditorViewModelTest {
             serverId = 105L,
             title = "Title",
             content = "Content",
+            etag = "base",
             syncStatus = SyncStatus.SYNCED
         )
         fakeDao.notes[5L] = note
+        fakeApi.serverNote = NoteDto(id = 105L, title = "Title", content = "Content", etag = "base")
 
         viewModel.loadNote(5L)
         advanceUntilIdle()
@@ -459,38 +507,25 @@ class EditorViewModelTest {
     }
 
     @Test
-    fun `concurrent autoSave and saveNote on new note creates only one note without duplicates`() = runTest(testDispatcher) {
+    fun `repeated exit while saving creates only one new note`() = runTest(testDispatcher) {
         viewModel.loadNote(null)
-        advanceUntilIdle()
-
         val insertGate = CompletableDeferred<Unit>()
         fakeDao.insertGate = insertGate
-
-        viewModel.autoSave(
-            titleText = "List",
-            contentText = "- [ ] Item 1",
-            categoryText = "",
-            favorite = false
-        )
+        assertTrue(viewModel.setAccent(CardAccent.SKY))
+        viewModel.saveDraft("List", "- [ ] Item 1", "", false)
+        assertTrue(fakeDao.notes.isEmpty())
+        viewModel.saveNote("List", "- [ ] Item 1\n- [ ] Item 2", "Work", true)
         runCurrent()
-
-        // While first insert is in flight, saveNote is triggered on exit
-        viewModel.saveNote(
-            titleText = "List",
-            contentText = "- [ ] Item 1\n- [ ] Item 2",
-            categoryText = "Work",
-            favorite = true
-        )
+        viewModel.saveNote("Duplicate", "Duplicate", "", false)
         runCurrent()
-
         insertGate.complete(Unit)
         advanceUntilIdle()
-
         assertEquals(1, fakeDao.notes.size)
         val savedNote = fakeDao.notes.values.single()
-        assertEquals("- [ ] Item 1\n- [ ] Item 2", savedNote.content)
+        assertEquals("- [ ] Item 1\n- [ ] Item 2", NoteColorMetadata.split(savedNote.content).body)
         assertEquals("Work", savedNote.category)
         assertTrue(savedNote.favorite)
+        assertEquals(CardAccent.SKY, NoteColorMetadata.accent(savedNote.content))
         assertEquals(EditorUiState.Saved, viewModel.uiState.value)
     }
 
@@ -639,37 +674,110 @@ class EditorViewModelTest {
     }
 
     @Test
-    fun `autoSave and saveNote update baselineContent so previous pre-save normalization is no longer treated as clean`() = runTest(testDispatcher) {
-        val note = NoteEntity(
-            id = 11L,
-            serverId = 111L,
-            title = "Checklist",
-            content = "* [ ] Task",
-            category = "",
-            favorite = false,
-            syncStatus = SyncStatus.SYNCED
-        )
-        fakeDao.notes[11L] = note
-
-        viewModel.loadNote(11L)
+    fun `pause and rotation retain the opening baseline until exit`() = runTest(testDispatcher) {
+        val note = NoteEntity(id = 11L, serverId = 111L, title = "Checklist",
+            content = "* [ ] Task", syncStatus = SyncStatus.SYNCED)
+        fakeDao.notes[note.id] = note
+        viewModel.loadNote(note.id)
         advanceUntilIdle()
-
-        val oldBaseline = "- [ ] Task"
-        viewModel.syncBaselineContent(oldBaseline)
-        assertFalse(viewModel.hasChanges("Checklist", oldBaseline, "", false))
-
-        viewModel.autoSave("Checklist", "AutoSaved", "", false)
+        viewModel.syncBaselineContent("- [ ] Task")
+        viewModel.saveDraft("Checklist", "- [x] Task", "", false)
+        viewModel.loadNote(note.id) // onViewCreated after rotation
         advanceUntilIdle()
+        assertEquals(note, fakeDao.notes[note.id])
+        assertTrue(viewModel.hasChanges("Checklist", "- [x] Task", "", false))
+        viewModel.discardDraft()
+        assertEquals("* [ ] Task", viewModel.content.value)
+        assertFalse(viewModel.hasChanges("Checklist", "- [ ] Task", "", false))
+    }
 
-        assertFalse(viewModel.hasChanges("Checklist", "AutoSaved", "", false))
-        assertTrue(viewModel.hasChanges("Checklist", oldBaseline, "", false))
-
-        viewModel.saveNote("Checklist", "FinalSaved", "", false)
+    @Test
+    fun `save failure retains draft and allows retry or undo`() = runTest(testDispatcher) {
+        val note = NoteEntity(id = 4L, title = "Original title", content = "Original body", syncStatus = SyncStatus.SYNCED)
+        fakeDao.notes[note.id] = note
+        viewModel.loadNote(note.id)
         advanceUntilIdle()
+        fakeDao.failUpdate = true
+        viewModel.saveNote("New", "New", "", false)
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value is EditorUiState.Error)
+        assertEquals("New", fakeDraftStorage.getDraft(note.id)?.content)
+        assertEquals(note, fakeDao.notes[note.id])
+        viewModel.resumeEditing()
+        viewModel.discardDraft()
+        assertFalse(fakeDraftStorage.hasDraft(note.id))
+        assertEquals("Original body", viewModel.content.value)
+        assertEquals(EditorUiState.Editing, viewModel.uiState.value)
+    }
 
-        assertFalse(viewModel.hasChanges("Checklist", "FinalSaved", "", false))
-        assertTrue(viewModel.hasChanges("Checklist", "AutoSaved", "", false))
-        assertTrue(viewModel.hasChanges("Checklist", oldBaseline, "", false))
+    @Test
+    fun `undo of a new note and exit creates no empty file`() = runTest {
+        viewModel.loadNote(null)
+        viewModel.setAccent(CardAccent.ROSE)
+        viewModel.saveDraft("Draft", "Text", "Work", true)
+        viewModel.discardDraft()
+        viewModel.saveNote("", "", "", false)
+        advanceUntilIdle()
+        assertTrue(fakeDao.notes.isEmpty())
+        assertFalse(fakeDraftStorage.hasDraft(null))
+        assertEquals(EditorUiState.Saved, viewModel.uiState.value)
+    }
+
+    @Test
+    fun `saving only color and favorite uses latest remote body in local cache`() = runTest {
+        val note = NoteEntity(id = 8L, serverId = 108L, title = "Original",
+            content = NoteColorMetadata.create("Body", 10000, "web", CardAccent.SAGE),
+            modified = 10, syncStatus = SyncStatus.SYNCED)
+        fakeDao.notes[note.id] = note
+        viewModel.loadNote(note.id)
+        advanceUntilIdle()
+        val newer = note.copy(content = NoteColorMetadata.preserveForEdit(note.content, "Remote edit", 20000), modified = 20)
+        fakeDao.notes[note.id] = newer
+        assertTrue(viewModel.setAccent(CardAccent.SKY))
+        viewModel.saveNote("Original", "Body", "", true)
+        advanceUntilIdle()
+        val actual = fakeDao.notes[note.id]!!
+        assertEquals("Remote edit", NoteColorMetadata.split(actual.content).body)
+        assertEquals(CardAccent.SKY, NoteColorMetadata.accent(actual.content))
+        assertTrue(actual.favorite)
+        assertEquals(20L, actual.modified)
+        assertTrue(actual.syncStatus.metadataDirty)
+    }
+
+    @Test
+    fun `remote text refresh while editor is open saves a separate local conflict copy`() = runTest {
+        val note = NoteEntity(id = 8L, serverId = 108L, title = "Original", content = "Opening text",
+            etag = "old", syncStatus = SyncStatus.SYNCED)
+        fakeDao.notes[note.id] = note
+        viewModel.loadNote(note.id)
+        advanceUntilIdle()
+        fakeDao.notes[note.id] = note.copy(content = "Remote text", etag = "new")
+        viewModel.saveNote("Original", "Android text", "", false)
+        advanceUntilIdle()
+        assertEquals(EditorUiState.Saved, viewModel.uiState.value)
+        assertEquals("Remote text", fakeDao.notes[note.id]?.content)
+        val copy = fakeDao.notes.values.single { it.id != note.id }
+        assertEquals("Original (conflict copy)", copy.title)
+        assertEquals("Android text", NoteColorMetadata.split(copy.content).body)
+    }
+
+    @Test
+    fun `recovered draft from an earlier revision cannot overwrite refreshed text`() = runTest {
+        val note = NoteEntity(id = 8L, serverId = 108L, title = "Original", content = "Opening text",
+            etag = "old", syncStatus = SyncStatus.SYNCED)
+        fakeDao.notes[note.id] = note
+        viewModel.loadNote(note.id)
+        advanceUntilIdle()
+        viewModel.saveDraft("Original", "Draft text", "", false)
+        fakeDao.notes[note.id] = note.copy(content = "Remote text", etag = "new")
+        val reopened = EditorViewModel(repository, fakeDraftStorage)
+        reopened.loadNote(note.id)
+        advanceUntilIdle()
+        reopened.saveNote("Original", "Draft text", "", false)
+        advanceUntilIdle()
+        assertEquals(EditorUiState.Saved, reopened.uiState.value)
+        assertEquals("Remote text", fakeDao.notes[note.id]?.content)
+        assertEquals("Draft text", NoteColorMetadata.split(fakeDao.notes.values.single { it.id != note.id }.content).body)
     }
 
     @Test
@@ -722,7 +830,7 @@ class EditorViewModelTest {
         )
         fakeDraftStorage.saveDraft(
             1L,
-            NoteDraft("Edited", "New text", "Work", isFavorite = true)
+            NoteDraft("Edited", "New text", "Work", isFavorite = true, baseRevision = fakeDao.notes[1L]!!.textRevision())
         )
         fakeApi.syncGate = CompletableDeferred()
 
@@ -748,7 +856,7 @@ class EditorViewModelTest {
         // Original was saved and draft cleared
         val original = fakeDao.notes[1L]!!
         assertEquals("Edited", original.title)
-        assertEquals("New text", original.content)
+        assertEquals("New text", NoteColorMetadata.split(original.content).body)
         assertEquals("Work", original.category)
         assertTrue(original.favorite)
         assertFalse(fakeDraftStorage.hasDraft(1L))
@@ -761,7 +869,7 @@ class EditorViewModelTest {
         assertTrue(duplicateId != null && duplicateId != 1L)
         val copy = fakeDao.notes[duplicateId]!!
         assertEquals("Edited (copy)", copy.title)
-        assertEquals("New text", copy.content)
+        assertEquals("New text", NoteColorMetadata.split(copy.content).body)
         assertEquals("Work", copy.category)
         assertFalse(copy.favorite)
         assertNull(copy.serverId)
@@ -806,11 +914,11 @@ class EditorViewModelTest {
         val copy = fakeDao.notes[duplicateId]!!
 
         assertEquals("", original.title)
-        assertEquals("Body only", original.content)
+        assertEquals("Body only", NoteColorMetadata.split(original.content).body)
         assertTrue(original.favorite)
 
         assertEquals("Note (copy)", copy.title)
-        assertEquals("Body only", copy.content)
+        assertEquals("Body only", NoteColorMetadata.split(copy.content).body)
         assertEquals("Ideas", copy.category)
         assertFalse(copy.favorite)
         assertNull(copy.serverId)
@@ -872,6 +980,7 @@ class EditorViewModelTest {
     private class FakeNoteDao : NoteDao {
         val notes = mutableMapOf<Long, NoteEntity>()
         var onUpdate: (() -> Unit)? = null
+        var failUpdate = false
         var insertGate: CompletableDeferred<Unit>? = null
 
         override fun getAllNotes(): Flow<List<NoteEntity>> = flowOf(notes.values.toList())
@@ -879,10 +988,24 @@ class EditorViewModelTest {
         override fun getFavorites(): Flow<List<NoteEntity>> = flowOf(notes.values.filter { it.favorite })
         override fun searchNotes(query: String): Flow<List<NoteEntity>> = flowOf(notes.values.filter { it.title.contains(query) || it.content.contains(query) })
         override fun getCategories(): Flow<List<String>> = flowOf(notes.values.map { it.category }.distinct())
+        override suspend fun getSyncSnapshot(): List<NoteEntity> = notes.values.filter { it.serverId != null }.sortedBy { it.id }
+        override suspend fun updateSyncedFromServer(id: Long, serverId: Long, title: String, content: String,
+            category: String, favorite: Boolean, etag: String?, modified: Long, created: Long?) {
+            val current = notes[id] ?: return
+            if (current.serverId == serverId && current.syncStatus == SyncStatus.SYNCED) {
+                notes[id] = current.copy(title = title, content = content, category = category,
+                    favorite = favorite, etag = etag, modified = modified, created = created)
+            }
+        }
+        override suspend fun rememberCreationDate(id: Long, created: Long) {
+            val current = notes[id] ?: return
+            if (current.created == null) notes[id] = current.copy(created = created)
+        }
+        override suspend fun deleteSyncedByIds(ids: List<Long>) {}
         override suspend fun getNotesByServerId(serverId: Long): List<NoteEntity> = notes.values.filter { it.serverId == serverId }
         override suspend fun getNoteByServerId(serverId: Long): NoteEntity? = notes.values.find { it.serverId == serverId }
         override suspend fun getNoteById(id: Long): NoteEntity? = notes[id]
-        override suspend fun getDirtyNotes(): List<NoteEntity> = notes.values.filter { it.syncStatus == SyncStatus.DIRTY }
+        override suspend fun getDirtyNotes(): List<NoteEntity> = notes.values.filter { it.syncStatus == SyncStatus.DIRTY || it.syncStatus.metadataDirty }
         override suspend fun getPendingDeleteNotes(): List<NoteEntity> = notes.values.filter { it.syncStatus == SyncStatus.PENDING_DELETE }
         override suspend fun insert(note: NoteEntity): Long {
             insertGate?.await()
@@ -891,34 +1014,46 @@ class EditorViewModelTest {
             notes[newId] = created
             return newId
         }
+        override suspend fun updateAll(notes: List<NoteEntity>) { notes.forEach { update(it) } }
         override suspend fun update(note: NoteEntity) {
+            check(!failUpdate) { "Disk full" }
             notes[note.id] = note
             onUpdate?.invoke()
         }
         override suspend fun delete(note: NoteEntity) { notes.remove(note.id) }
         override suspend fun deleteById(id: Long) { notes.remove(id) }
         override suspend fun deletePureLocalPendingDeletes() {}
-        override suspend fun deleteSyncedNotesNotIn(serverIds: List<Long>) {}
-        override suspend fun deleteAllSynced() {}
         override suspend fun clearAll() { notes.clear() }
     }
 
     private class FakeNotesApi : NotesApi {
         var syncGate: CompletableDeferred<Unit>? = null
+        var serverNote: NoteDto? = null
 
         override suspend fun getNotes(): List<NoteDto> {
             syncGate?.await()
             return emptyList()
         }
-        override suspend fun getNote(id: Long): NoteDto = NoteDto(id = id)
+        override suspend fun getNoteIndex(): List<NoteSummaryDto> {
+            syncGate?.await()
+            return emptyList()
+        }
+        override suspend fun getNote(id: Long): NoteDto {
+            syncGate?.await()
+            return serverNote?.takeIf { it.id == id } ?: NoteDto(id = id, etag = "remote", content = "Remote text")
+        }
         override suspend fun createNote(note: NoteCreateRequest): NoteDto {
             syncGate?.await()
-            return NoteDto(id = 999L)
+            return NoteDto(id = 999L, title = note.title, content = note.content, category = note.category,
+                favorite = note.favorite, etag = "created", modified = note.modified ?: 0L)
         }
-        override suspend fun updateNote(id: Long, note: NoteUpdateRequest): NoteDto {
+        override suspend fun updateNote(id: Long, note: NoteUpdateRequest, etag: String?): NoteDto {
             syncGate?.await()
-            return NoteDto(id = id)
+            return NoteDto(id = id, etag = "updated", title = note.title, content = note.content,
+                category = note.category, favorite = note.favorite, modified = note.modified ?: 0L)
         }
+        override suspend fun updateNoteContent(id: Long, etag: String, note: com.keepnc.data.remote.dto.NoteContentUpdateRequest): NoteDto =
+            error("Color sync is not used in this test")
         override suspend fun deleteNote(id: Long) {
             syncGate?.await()
         }
