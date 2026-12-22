@@ -124,3 +124,16 @@ PR rather than suppress them globally. Test with TalkBack and large font sizes.
 - The previous full lint scan found one error (the preview-only brand-name translation)
   and 106 warnings. The error was corrected without hiding lint checks. The release
   APK was built unsigned/minified, with no signing credentials supplied.
+
+## APK update caveat (preview only)
+
+The two actual CI artifacts have different APK signing certificates (v2 signing
+block SHA-256): 0.18 begins `c4f388b8`, 0.19 begins `44ad3f64`. Android requires a
+matching signing key to install an update to the same application ID. The
+instrumentation migration tests validate the database schema and data, not a
+cross-signed APK update. Do not uninstall the current app until all pending notes
+and unsaved drafts are backed up. For future preview builds, arrange a persistent
+user-owned signing keystore and repository-specific Actions secrets, or use a
+separate QA application ID for side-by-side testing. Never commit signing keys or
+passwords to Git or send them through chat. The production upstream key remains
+the maintainer's responsibility.
