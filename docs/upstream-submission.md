@@ -21,7 +21,7 @@ included. The CI branch differs from the contribution only by a workflow file.
 
 ## Proposed issue / PR title
 
-Contribution: note board improvements, portable Markdown metadata and incremental sync
+Contribution: Markdown metadata V1 for synced note colors and ordering, plus editor and incremental sync
 
 ## Proposed message
 
@@ -36,6 +36,78 @@ and integrating the following branch?
 - [Source branch](https://github.com/spencerandhill/KeepNotes-Design-Preview/tree/pr/notes-board)
 - [Diff against 1.2.2](https://github.com/spencerandhill/KeepNotes-Design-Preview/compare/65682c68b5481791f1424d56bab83249e3a6ff47...pr/notes-board)
 - [CI checks](https://github.com/spencerandhill/KeepNotes-Design-Preview/actions/runs/51004502075)
+
+**The foundation: portable Markdown metadata V1**
+
+The key architectural change is a small, versioned metadata format embedded at
+the very beginning of the note's Markdown file, inside a single HTML comment.
+This is the foundation of the new per-note colors and persistent manual sorting,
+not a separate SQLite-only configuration, sidecar file, or centralized list of
+note IDs. Each note carries its own settings, including both sorting reservations.
+The full Markdown file including this header is synchronized through the existing
+Nextcloud Notes API, so compatible Android/web clients can reconstruct the same
+state after a restart or on another device. Ordinary Markdown renderers normally
+hide the comment and still render the note body normally.
+
+For example, a note with a blue accent and a manual position in the
+non-favorites section:
+
+```markdown
+<!-- ncnotes:metadata v1
+created-by=android
+created-at=2026-12-22T09:00:00.000Z
+modified-at=2026-12-22T09:10:00.000Z
+reordered-at=2026-12-22T09:05:00.000Z
+color=sky
+color-at=2026-12-22T09:01:00.000Z
+order-other=2@2026-12-22T09:05:00.000Z
+order-favorite=auto
+-->
+
+Markdown body
+```
+
+- `created-by` records the originating client (`android`, `web`, or
+  `unknown`). `created-at` is the original creation time, retained when the
+  note is edited. `modified-at` records the text revision time and
+  `reordered-at` the manual ordering revision; timestamps are independent.
+  UTC ISO-8601 timestamps use millisecond precision. Unknown dates remain
+  unknown rather than being fabricated. A date-only creation source can be
+  expressed with the optional `created-date=YYYY-MM-DD` field.
+- **Colors:** `color` is a theme-independent palette key (e.g. `sky`),
+  applied to the note card and its opened editor/preview, including checklists.
+  `default` means the theme default. `color-at` records the independent
+  color revision for merging. A color change does not change the text or its
+  modification time and does not change its position.
+- **Ordering:** `order-other` and `order-favorite` each hold a zero-based
+  logical slot and its revision timestamp (`slot@timestamp`). `auto` means
+  there is no manual position, and `auto@timestamp` represents an explicit,
+  revisioned reset. The two reservations are kept independently, so removing
+  a favorite can restore its earlier position in the other-notes section.
+  Notes without manual positions sort by their original creation date
+  (newest first; unknown dates last with a stable tie-break). Editing a note
+  does not alter its order. Only a deliberate, completed reorder changes the
+  applicable position reservations. The native Nextcloud favorite field still
+  determines whether a note belongs in the favorites section.
+- **Compatibility:** Plain Markdown without a V1 header remains valid and is
+  not rewritten just by displaying it. Available existing dates are used when
+  creating metadata; unsupported or malformed headers are not silently stripped.
+  Unknown valid V1 fields are preserved when rewriting. Compatible clients must
+  implement the same order/color rules; an external editor can still remove a
+  comment if it rewrites the Markdown.
+- **Concurrent updates:** Color and each section's order use independent
+  revision timestamps instead of a single whole-file last-write-wins policy.
+  Conditional PUT with ETags protects against a race with changed server content.
+  A metadata-only edit applies to the freshest remote Markdown without replacing
+  its text. A text edit uses a locally stored base fingerprint to detect concurrent
+  text changes; if both sides changed text, keep the server original and save a
+  conflict copy rather than silently overwrite it. The field-level timestamp
+  comparison assumes reasonably synchronized client clocks.
+
+The [complete V1 format and merge rules](https://github.com/spencerandhill/KeepNotes-Design-Preview/blob/pr/notes-board/docs/notes-metadata-v1.md)
+are documented in the contribution. The format is deliberately an optional,
+human-readable extension to Markdown. I'd welcome your feedback on the proposed
+schema before it becomes an upstream compatibility contract.
 
 **Overview and interaction**
 
@@ -54,14 +126,11 @@ and integrating the following branch?
 
 **Persistence and synchronization**
 
-- Optional [V1 leading Markdown comment](https://github.com/spencerandhill/KeepNotes-Design-Preview/blob/pr/notes-board/docs/notes-metadata-v1.md)
-  captures origin, creation/edit/order timestamps, color and logical placements.
-  Ordinary Markdown remains supported; no bulk rewrite of existing notes.
-- Use the Nextcloud inventory and ETags to fetch changed bodies only. Upload the
-  full Markdown document, not a local-only sidecar.
-- Conditional updates, independent metadata reconciliation, and a conflict copy
-  when both clients have changed text. No guessed line-by-line text merge.
-  Sync failures retain queued changes.
+- Use the Nextcloud inventory and ETags to fetch changed bodies only; do not
+  download every Markdown file to inspect its metadata on each sync.
+- Upload the complete Markdown document including its V1 header. Conditional
+  updates and independent metadata reconciliation protect other clients'
+  changes. No guessed line-by-line text merge; failures retain queued changes.
 
 The branch was prepared with AI assistance, and the previous test build was used
 on my Android device with real notes. This is a broader proposal; please feel free
