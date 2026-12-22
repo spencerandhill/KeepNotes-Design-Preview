@@ -102,6 +102,19 @@ class NotesViewModel @Inject constructor(
         }
     }
 
+    /** Back gives selection priority, then returns search to its previous filter. */
+    internal fun handleBoardBack(): BoardBackAction = when {
+        selectedNoteIds.value.isNotEmpty() -> {
+            clearSelection()
+            BoardBackAction.CLEARED_SELECTION
+        }
+        currentFilter.value is NotesFilter.Search -> {
+            setSearchQuery("")
+            BoardBackAction.CLEARED_SEARCH
+        }
+        else -> BoardBackAction.DEFAULT
+    }
+
     fun toggleSelection(noteId: Long) {
         val current = _selectedNoteIds.value
         _selectedNoteIds.value = if (noteId in current) {
@@ -181,3 +194,5 @@ class NotesViewModel @Inject constructor(
         syncNotes()
     }
 }
+
+internal enum class BoardBackAction { CLEARED_SELECTION, CLEARED_SEARCH, DEFAULT }

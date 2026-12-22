@@ -26,11 +26,9 @@ import com.keepnc.R
 import com.keepnc.data.settings.SettingsStorage
 import com.keepnc.databinding.FragmentNotesBinding
 import dagger.hilt.android.AndroidEntryPoint
-import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -57,8 +55,10 @@ class NotesFragment : Fragment() {
 
     private lateinit var adapter: NoteCardAdapter
 
-    // Tracks search input; SharedFlow avoids replaying an empty query on lifecycle restart
-    private val searchQuery = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    // Null means no pending search. Clearing cancels any in-flight debounce.
+    private val searchQuery = MutableStateFlow<String?>(null)
+    private var searchItem: MenuItem? = null
+    private var searchExpanded = false
     private var wasInSelectionMode = false
     private lateinit var selectionBackCallback: OnBackPressedCallback
 
@@ -235,15 +235,15 @@ class NotesFragment : Fragment() {
         }
     }
 
-    @OptIn(FlowPreview::class)
     private fun setupSearchDebounce() {
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                searchQuery
-                    .debounce(300)
-                    .collectLatest { query ->
+                searchQuery.collectLatest { query ->
+                    if (query != null) {
+                        delay(300)
                         viewModel.setSearchQuery(query)
                     }
+                }
             }
         }
     }
@@ -253,19 +253,41 @@ class NotesFragment : Fragment() {
             override fun onCreateMenu(menu: Menu, menuInflater: MenuInflater) {
                 menuInflater.inflate(R.menu.toolbar_notes_menu, menu)
 
-                val searchItem = menu.findItem(R.id.action_search)
-                val searchView = searchItem?.actionView as? SearchView
+                val item = menu.findItem(R.id.action_search)
+                searchItem = item
+                val searchView = item?.actionView as? SearchView
+                item?.setOnActionExpandListener(object : MenuItem.OnActionExpandListener {
+                    override fun onMenuItemActionExpand(item: MenuItem): Boolean {
+                        searchExpanded = true
+                        refreshBackHandler()
+                        return true
+                    }
+
+                    override fun onMenuItemActionCollapse(item: MenuItem): Boolean {
+                        searchExpanded = false
+                        // Contextual selection takes precedence; preserve the active result list.
+                        if (viewModel.selectedNoteIds.value.isEmpty()) clearSearch()
+                        else searchQuery.value = null
+                        refreshBackHandler()
+                        return true
+                    }
+                })
                 searchView?.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
                     override fun onQueryTextSubmit(query: String?) = false
                     override fun onQueryTextChange(newText: String?): Boolean {
-                        searchQuery.tryEmit(newText ?: "")
+                        if (viewModel.selectedNoteIds.value.isEmpty()) {
+                            val query = newText.orEmpty()
+                            if (query.isBlank()) clearSearch() else searchQuery.value = query
+                            refreshBackHandler()
+                        }
                         return true
                     }
                 })
                 searchView?.setOnCloseListener {
-                    searchQuery.tryEmit("")
+                    if (viewModel.selectedNoteIds.value.isEmpty()) clearSearch()
                     false
                 }
+                restoreSearchIfNeeded()
             }
 
             override fun onPrepareMenu(menu: Menu) {
@@ -285,6 +307,7 @@ class NotesFragment : Fragment() {
                     searchItem.collapseActionView()
                 }
                 searchItem?.isVisible = !isSelectionMode
+                if (!isSelectionMode) restoreSearchIfNeeded()
                 menu.findItem(R.id.action_sync)?.isVisible = !isSelectionMode
                 menu.findItem(R.id.action_duplicate_selected)?.isVisible = canDuplicateSelected
                 menu.findItem(R.id.action_delete_selected)?.isVisible = isSelectionMode
@@ -315,16 +338,48 @@ class NotesFragment : Fragment() {
         }, viewLifecycleOwner, Lifecycle.State.RESUMED)
     }
 
+    private fun clearSearch() {
+        searchQuery.value = null
+        viewModel.setSearchQuery("")
+    }
+
+    private fun restoreSearchIfNeeded() {
+        val filter = viewModel.currentFilter.value as? NotesFilter.Search ?: return
+        val item = searchItem ?: return
+        if (viewModel.selectedNoteIds.value.isNotEmpty() || item.isActionViewExpanded) return
+        if (item.expandActionView()) {
+            (item.actionView as? SearchView)?.setQuery(filter.query, false)
+            (item.actionView as? SearchView)?.clearFocus()
+        }
+    }
+
+    private fun refreshBackHandler() {
+        if (!::selectionBackCallback.isInitialized) return
+        selectionBackCallback.isEnabled = viewModel.selectedNoteIds.value.isNotEmpty() ||
+            searchExpanded || viewModel.currentFilter.value is NotesFilter.Search
+    }
+
     private fun setupSelectionBackHandler() {
         selectionBackCallback = object : OnBackPressedCallback(false) {
             override fun handleOnBackPressed() {
-                viewModel.clearSelection()
+                when (viewModel.handleBoardBack()) {
+                    BoardBackAction.CLEARED_SELECTION -> refreshBackHandler()
+                    BoardBackAction.CLEARED_SEARCH, BoardBackAction.DEFAULT -> {
+                        clearSearch()
+                        (searchItem?.actionView as? SearchView)?.setQuery("", false)
+                        searchItem?.collapseActionView()
+                        searchExpanded = false
+                        refreshBackHandler()
+                    }
+                }
             }
         }
-        requireActivity().onBackPressedDispatcher.addCallback(
-            viewLifecycleOwner,
-            selectionBackCallback
-        )
+        requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, selectionBackCallback)
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.currentFilter.collect { refreshBackHandler() }
+            }
+        }
     }
 
     private fun observeSelectionState() {
@@ -333,7 +388,7 @@ class NotesFragment : Fragment() {
                 viewModel.selectedNoteIds.collect { selectedIds ->
                     val isSelectionMode = selectedIds.isNotEmpty()
                     adapter.updateSelection(selectedIds)
-                    selectionBackCallback.isEnabled = isSelectionMode
+                    refreshBackHandler()
 
                     if (isSelectionMode) {
                         binding.fab.hide()
@@ -434,6 +489,9 @@ class NotesFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        searchItem = null
+        searchExpanded = false
+        searchQuery.value = null
         super.onDestroyView()
         _binding = null // prevent memory leaks — binding holds a reference to the View
     }

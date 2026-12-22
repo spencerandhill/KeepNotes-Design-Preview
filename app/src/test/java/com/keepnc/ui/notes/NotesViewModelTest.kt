@@ -133,6 +133,18 @@ class NotesViewModelTest {
     }
 
     @Test
+    fun `back clears selection before search then restores previous category`() = runTest {
+        viewModel.setFilter(NotesFilter.ByCategory("Work"))
+        viewModel.setSearchQuery("milk")
+        viewModel.toggleSelection(1L)
+        assertEquals(BoardBackAction.CLEARED_SELECTION, viewModel.handleBoardBack())
+        assertEquals(NotesFilter.Search("milk"), viewModel.currentFilter.value)
+        assertEquals(BoardBackAction.CLEARED_SEARCH, viewModel.handleBoardBack())
+        assertEquals(NotesFilter.ByCategory("Work"), viewModel.currentFilter.value)
+        assertEquals(BoardBackAction.DEFAULT, viewModel.handleBoardBack())
+    }
+
+    @Test
     fun `duplicateSelectedNote duplicates single selected note, clears selection, and emits event`() = runTest {
         fakeDao.notes[1L] = NoteEntity(
             id = 1L,
