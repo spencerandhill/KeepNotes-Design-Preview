@@ -339,10 +339,6 @@ class EditorFragment : Fragment() {
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.noteDuplicated.collect {
-                    if (binding.etTitle.text?.toString() != viewModel.title.value) {
-                        binding.etTitle.setText(viewModel.title.value)
-                    }
-                    requireActivity().invalidateOptionsMenu()
                     Snackbar.make(binding.root, R.string.note_duplicated, Snackbar.LENGTH_SHORT).show()
                 }
             }
@@ -982,13 +978,34 @@ class EditorFragment : Fragment() {
                         is EditorUiState.Editing -> {
                             binding.progressBar.visibility = View.GONE
                             if (fieldsPopulated) {
-                                isExitingEditor = false
+                                if (isExitingEditor) {
+                                    // Duplicate saves in place. Refresh the actual persisted snapshot
+                                    // before accepting input, even if a concurrent edit was retained.
+                                    binding.etTitle.setText(viewModel.title.value)
+                                    val body = viewModel.content.value
+                                    binding.etContent.setText(body)
+                                    if (editorMode == EditorMode.CHECKLIST) {
+                                        if (ChecklistParser.isPureChecklist(body) || body.isBlank()) {
+                                            populateChecklistFromContent(body, focusFirstIfEmpty = false)
+                                        } else {
+                                            editorMode = EditorMode.TEXT_EDIT
+                                        }
+                                    }
+                                }
                                 binding.etTitle.isEnabled = true
                                 binding.etContent.isEnabled = true
                                 binding.fabFavorite.isEnabled = true
                                 binding.fabMore.isEnabled = true
                                 checklistAdapter.setEditingEnabled(true)
                                 applyMode(editorMode)
+                                applyNoteAppearance()
+                                if (isExitingEditor && !viewModel.hasChanges(
+                                        viewModel.title.value, viewModel.content.value,
+                                        viewModel.category.value, viewModel.isFavorite.value
+                                    )) {
+                                    viewModel.syncBaselineContent(getCurrentContent())
+                                }
+                                isExitingEditor = false
                             }
                             requireActivity().invalidateOptionsMenu()
                         }
@@ -1014,12 +1031,6 @@ class EditorFragment : Fragment() {
                             }
                             Snackbar.make(binding.root, text, Snackbar.LENGTH_LONG).show()
                             if (fieldsPopulated) {
-                                isExitingEditor = false
-                                binding.etTitle.isEnabled = true
-                                binding.etContent.isEnabled = true
-                                binding.fabFavorite.isEnabled = true
-                                binding.fabMore.isEnabled = true
-                                checklistAdapter.setEditingEnabled(true)
                                 viewModel.resumeEditing()
                             }
                         }
