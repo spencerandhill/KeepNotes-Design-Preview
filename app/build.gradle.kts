@@ -42,7 +42,7 @@ android {
         applicationId = "com.keepnc"
         minSdk = 28
         targetSdk = 35
-        versionCode = 15
+        versionCode = 23
         versionName = "1.2.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -60,6 +60,10 @@ android {
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix = ".preview"
+            versionNameSuffix = "-design-preview.20"
+        }
         release {
             isMinifyEnabled = true
             if (hasReleaseSigning) {

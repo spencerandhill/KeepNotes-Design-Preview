@@ -1,0 +1,53 @@
+name: Build KeepNotes Design Preview
+on:
+  workflow_dispatch:
+  push:
+    branches: [ci/design-preview-pr-20]
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Ensure Android SDK 35 is available
+        run: |
+          test -d "$ANDROID_HOME/platforms/android-35" && test -d "$ANDROID_HOME/build-tools/35.0.0" || sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - run: chmod +x gradlew
+      - run: ./gradlew --no-daemon testDebugUnitTest assembleDebug lintDebug
+      - name: Verify install identity and signing
+        run: |
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" verify --verbose --print-certs "$apk"
+          "$tools/aapt" dump badging "$apk" | tee /tmp/preview-badging.txt
+          grep -F "package: name='com.keepnc.preview'" /tmp/preview-badging.txt
+          grep -F "versionName='1.2.2-design-preview.20'" /tmp/preview-badging.txt
+          grep -F "label='KeepNotes Design Preview'" /tmp/preview-badging.txt
+          "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > /tmp/preview-manifest.txt
+          if grep -Eq 'android:scheme[^=]*="nc"' /tmp/preview-manifest.txt; then
+            echo "Preview must not claim the official app's nc://login callback"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KeepNotes-Design-Preview-1.2.2-20
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: preview-unit-test-results
+          path: app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: preview-lint-results
+          path: app/build/reports/lint-results-debug.*
+          if-no-files-found: ignore
