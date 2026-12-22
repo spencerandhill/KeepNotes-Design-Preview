@@ -9,6 +9,7 @@ import com.keepnc.data.local.SyncStatus
 import com.keepnc.data.remote.NotesApi
 import com.keepnc.data.remote.dto.NoteCreateRequest
 import com.keepnc.data.remote.dto.NoteDto
+import com.keepnc.data.remote.dto.NoteSummaryDto
 import com.keepnc.data.remote.dto.NotesSettingsDto
 import com.keepnc.data.remote.dto.NoteUpdateRequest
 import com.keepnc.data.repository.NotesRepository
@@ -879,6 +880,22 @@ class EditorViewModelTest {
         override fun getFavorites(): Flow<List<NoteEntity>> = flowOf(notes.values.filter { it.favorite })
         override fun searchNotes(query: String): Flow<List<NoteEntity>> = flowOf(notes.values.filter { it.title.contains(query) || it.content.contains(query) })
         override fun getCategories(): Flow<List<String>> = flowOf(notes.values.map { it.category }.distinct())
+        override suspend fun getSyncSnapshot(): List<NoteEntity> =
+            notes.values.filter { it.serverId != null }.sortedBy { it.id }
+
+        override suspend fun updateSyncedFromServer(id: Long, serverId: Long, title: String, content: String,
+            category: String, favorite: Boolean, etag: String?, modified: Long) {
+            val current = notes[id] ?: return
+            if (current.serverId == serverId && current.syncStatus == SyncStatus.SYNCED) {
+                notes[id] = current.copy(title = title, content = content, category = category,
+                    favorite = favorite, etag = etag, modified = modified)
+            }
+        }
+
+        override suspend fun deleteSyncedByIds(ids: List<Long>) {
+            for (id in ids) if (notes[id]?.syncStatus == SyncStatus.SYNCED) notes.remove(id)
+        }
+
         override suspend fun getNotesByServerId(serverId: Long): List<NoteEntity> = notes.values.filter { it.serverId == serverId }
         override suspend fun getNoteByServerId(serverId: Long): NoteEntity? = notes.values.find { it.serverId == serverId }
         override suspend fun getNoteById(id: Long): NoteEntity? = notes[id]
@@ -898,14 +915,13 @@ class EditorViewModelTest {
         override suspend fun delete(note: NoteEntity) { notes.remove(note.id) }
         override suspend fun deleteById(id: Long) { notes.remove(id) }
         override suspend fun deletePureLocalPendingDeletes() {}
-        override suspend fun deleteSyncedNotesNotIn(serverIds: List<Long>) {}
-        override suspend fun deleteAllSynced() {}
         override suspend fun clearAll() { notes.clear() }
     }
 
     private class FakeNotesApi : NotesApi {
         var syncGate: CompletableDeferred<Unit>? = null
 
+        override suspend fun getNoteIndex(): List<NoteSummaryDto> = emptyList()
         override suspend fun getNotes(): List<NoteDto> {
             syncGate?.await()
             return emptyList()

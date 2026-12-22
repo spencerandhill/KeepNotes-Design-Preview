@@ -75,27 +75,24 @@ interface NoteDao {
     @Query("DELETE FROM notes WHERE serverId IS NULL AND syncStatus = 'PENDING_DELETE'")
     suspend fun deletePureLocalPendingDeletes()
 
-    /**
-     * Deletes all SYNCED notes whose [serverId] is NOT in [serverIds].
-     * Called during sync to remove notes the user deleted on the server.
-     *
-     * We only touch SYNCED notes — DIRTY notes (locally edited) are intentionally
-     * left alone; they'll be pushed to the server in the next sync cycle.
-     *
-     * Room supports IN/NOT IN with a List/Set parameter automatically.
-     * The [serverIds] list must be non-empty; use [deleteAllSynced] when the
-     * server returns an empty list.
-     */
-    @Query("DELETE FROM notes WHERE syncStatus = 'SYNCED' AND serverId IS NOT NULL AND serverId NOT IN (:serverIds)")
-    suspend fun deleteSyncedNotesNotIn(serverIds: List<Long>)
+    /** Complete local inventory used during a metadata-only server scan. */
+    @Query("SELECT * FROM notes WHERE serverId IS NOT NULL ORDER BY id ASC")
+    suspend fun getSyncSnapshot(): List<NoteEntity>
 
-    /**
-     * Deletes ALL SYNCED notes. Used when the server returns an empty note list
-     * (user deleted everything remotely). DIRTY notes are preserved so they can
-     * still be pushed.
-     */
-    @Query("DELETE FROM notes WHERE syncStatus = 'SYNCED'")
-    suspend fun deleteAllSynced()
+    /** Apply a fresh remote body only if the local note is still a synced cache entry. */
+    @Query("""
+        UPDATE notes SET title = :title, content = :content, category = :category,
+            favorite = :favorite, etag = :etag, modified = :modified
+        WHERE id = :id AND serverId = :serverId AND syncStatus = 'SYNCED'
+    """)
+    suspend fun updateSyncedFromServer(
+        id: Long, serverId: Long, title: String, content: String, category: String,
+        favorite: Boolean, etag: String?, modified: Long
+    )
+
+    /** Delete only synced cache rows; pending changes must survive refresh. */
+    @Query("DELETE FROM notes WHERE id IN (:ids) AND syncStatus = 'SYNCED'")
+    suspend fun deleteSyncedByIds(ids: List<Long>)
 
     /**
      * Deletes ALL notes from the database. Used when logging out or switching accounts.

@@ -7,6 +7,7 @@ import com.keepnc.data.local.SyncStatus
 import com.keepnc.data.remote.NotesApi
 import com.keepnc.data.remote.dto.NoteCreateRequest
 import com.keepnc.data.remote.dto.NoteDto
+import com.keepnc.data.remote.dto.NoteSummaryDto
 import com.keepnc.data.remote.dto.NotesSettingsDto
 import com.keepnc.data.remote.dto.NoteUpdateRequest
 import com.keepnc.data.settings.SettingsStorage
@@ -319,6 +320,63 @@ class NotesRepositoryTest {
         override fun getServerUrl(): String? = serverUrl
     }
 
+    @Test
+    fun `unchanged inventory requests no Markdown bodies after initial sync`() = runTest(testDispatcher) {
+        repeat(5) { i ->
+            fakeApi.remoteNotes.add(NoteDto(id = 100L + i, title = "Note $i", content = "Body $i", etag = "tag-$i"))
+        }
+        assertTrue(repository.syncWithServer().isSuccess)
+        assertTrue(repository.syncWithServer().isSuccess)
+        assertEquals(1, fakeApi.getNotesCalls)
+        assertEquals(1, fakeApi.indexCalls)
+        assertTrue(fakeApi.downloadedIds.isEmpty())
+        assertEquals(5, fakeDao.notes.size)
+    }
+
+    @Test
+    fun `only new and changed documents are downloaded and deleted cache rows disappear`() = runTest(testDispatcher) {
+        fakeApi.remoteNotes.add(NoteDto(id = 100L, content = "Old", etag = "old", modified = 10))
+        fakeApi.remoteNotes.add(NoteDto(id = 101L, content = "Unchanged", etag = "same", modified = 10))
+        fakeApi.remoteNotes.add(NoteDto(id = 102L, content = "Removed", etag = "remove"))
+        assertTrue(repository.syncWithServer().isSuccess)
+        fakeApi.remoteNotes[0] = fakeApi.remoteNotes[0].copy(content = "New body", etag = "new")
+        fakeApi.remoteNotes.removeAll { it.id == 102L }
+        fakeApi.remoteNotes.add(NoteDto(id = 103L, content = "New note", etag = "new-note"))
+        assertTrue(repository.syncWithServer().isSuccess)
+        assertEquals(setOf(100L, 103L), fakeApi.downloadedIds.toSet())
+        assertEquals(setOf(100L, 101L, 103L), fakeDao.notes.values.map { it.serverId }.toSet())
+        assertEquals("New body", fakeDao.notes.values.single { it.serverId == 100L }.content)
+    }
+
+    @Test
+    fun `failed changed document download leaves existing cache intact`() = runTest(testDispatcher) {
+        fakeApi.remoteNotes.add(NoteDto(id = 100L, content = "Safe", etag = "old"))
+        assertTrue(repository.syncWithServer().isSuccess)
+        fakeApi.remoteNotes[0] = fakeApi.remoteNotes[0].copy(content = "New", etag = "new")
+        fakeApi.failDownloadId = 100L
+        assertTrue(repository.syncWithServer().isFailure)
+        assertEquals("Safe", fakeDao.notes.values.single().content)
+        fakeApi.failDownloadId = null
+        assertTrue(repository.syncWithServer().isSuccess)
+        assertEquals("New", fakeDao.notes.values.single().content)
+    }
+
+    @Test
+    fun `failed push and deletion report failure and remain queued`() = runTest(testDispatcher) {
+        fakeApi.remoteNotes.add(NoteDto(id = 100L, title = "Title", content = "Original", etag = "base"))
+        fakeApi.remoteNotes.add(NoteDto(id = 101L, title = "Delete", content = "Other", etag = "base"))
+        assertTrue(repository.syncWithServer().isSuccess)
+        val edited = fakeDao.notes.values.single { it.serverId == 100L }
+        val deleted = fakeDao.notes.values.single { it.serverId == 101L }
+        repository.updateNote(edited.id, "Title", "Local", "", false)
+        repository.deleteNote(deleted.id)
+        fakeApi.failUpdate = true
+        fakeApi.failDelete = true
+        assertTrue(repository.syncWithServer().isFailure)
+        assertEquals(SyncStatus.DIRTY, fakeDao.notes[edited.id]?.syncStatus)
+        assertEquals(SyncStatus.PENDING_DELETE, fakeDao.notes[deleted.id]?.syncStatus)
+    }
+
     private class FakeNoteDao : NoteDao {
         val notes = mutableMapOf<Long, NoteEntity>()
 
@@ -327,6 +385,22 @@ class NotesRepositoryTest {
         override fun getFavorites(): Flow<List<NoteEntity>> = flowOf(notes.values.filter { it.favorite })
         override fun searchNotes(query: String): Flow<List<NoteEntity>> = flowOf(notes.values.filter { it.title.contains(query) || it.content.contains(query) })
         override fun getCategories(): Flow<List<String>> = flowOf(notes.values.map { it.category }.distinct())
+        override suspend fun getSyncSnapshot(): List<NoteEntity> =
+            notes.values.filter { it.serverId != null }.sortedBy { it.id }
+
+        override suspend fun updateSyncedFromServer(id: Long, serverId: Long, title: String, content: String,
+            category: String, favorite: Boolean, etag: String?, modified: Long) {
+            val current = notes[id] ?: return
+            if (current.serverId == serverId && current.syncStatus == SyncStatus.SYNCED) {
+                notes[id] = current.copy(title = title, content = content, category = category,
+                    favorite = favorite, etag = etag, modified = modified)
+            }
+        }
+
+        override suspend fun deleteSyncedByIds(ids: List<Long>) {
+            for (id in ids) if (notes[id]?.syncStatus == SyncStatus.SYNCED) notes.remove(id)
+        }
+
         override suspend fun getNotesByServerId(serverId: Long): List<NoteEntity> = notes.values.filter { it.serverId == serverId }
         override suspend fun getNoteByServerId(serverId: Long): NoteEntity? = notes.values.find { it.serverId == serverId }
         override suspend fun getNoteById(id: Long): NoteEntity? = notes[id]
@@ -344,14 +418,6 @@ class NotesRepositoryTest {
         override suspend fun delete(note: NoteEntity) { notes.remove(note.id) }
         override suspend fun deleteById(id: Long) { notes.remove(id) }
         override suspend fun deletePureLocalPendingDeletes() {}
-        override suspend fun deleteSyncedNotesNotIn(serverIds: List<Long>) {
-            val toRemove = notes.values.filter { it.syncStatus == SyncStatus.SYNCED && it.serverId != null && it.serverId !in serverIds }
-            toRemove.forEach { notes.remove(it.id) }
-        }
-        override suspend fun deleteAllSynced() {
-            val toRemove = notes.values.filter { it.syncStatus == SyncStatus.SYNCED }
-            toRemove.forEach { notes.remove(it.id) }
-        }
         override suspend fun clearAll() { notes.clear() }
     }
 
@@ -366,6 +432,10 @@ class NotesRepositoryTest {
         var createNoteGate: CompletableDeferred<Unit>? = null
         var updateNoteGate: CompletableDeferred<Unit>? = null
 
+        override suspend fun getNoteIndex(): List<NoteSummaryDto> {
+            indexCalls++
+            return remoteNotes.map { NoteSummaryDto(it.id, it.etag, it.modified, it.title, it.category, it.favorite) }
+        }
         override suspend fun getNotes(): List<NoteDto> {
             getNotesCalls++
             val gate = firstGetNotesGate
@@ -374,7 +444,16 @@ class NotesRepositoryTest {
             }
             return remoteNotes
         }
-        override suspend fun getNote(id: Long): NoteDto = remoteNotes.first { it.id == id }
+        var indexCalls = 0
+        val downloadedIds = mutableListOf<Long>()
+        var failDownloadId: Long? = null
+        var failUpdate = false
+        var failDelete = false
+        override suspend fun getNote(id: Long): NoteDto {
+            downloadedIds.add(id)
+            check(failDownloadId != id)
+            return remoteNotes.first { it.id == id }
+        }
         override suspend fun createNote(note: NoteCreateRequest): NoteDto {
             createNoteGate?.await()
             val created = NoteDto(id = 999L, title = note.title, content = note.content, etag = "etag-new", modified = 100L)
@@ -382,10 +461,12 @@ class NotesRepositoryTest {
             return created
         }
         override suspend fun updateNote(id: Long, note: NoteUpdateRequest): NoteDto {
+            check(!failUpdate)
             updateNoteGate?.await()
             return NoteDto(id = id, title = note.title, content = note.content, etag = "etag-2", modified = 20L)
         }
         override suspend fun deleteNote(id: Long) {
+            check(!failDelete)
             deletedNoteIds.add(id)
             remoteNotes.removeAll { it.id == id }
         }
