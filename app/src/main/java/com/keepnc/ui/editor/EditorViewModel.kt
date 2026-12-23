@@ -7,6 +7,7 @@ import com.keepnc.data.local.NoteDraft
 import com.keepnc.data.local.NoteEntity
 import com.keepnc.data.repository.NotesRepository
 import com.keepnc.data.repository.textRevision
+import com.keepnc.data.settings.BoardOrdering
 import com.keepnc.data.settings.NoteColorMetadata
 import com.keepnc.data.settings.CardAccent
 import kotlinx.coroutines.CancellationException
@@ -62,6 +63,8 @@ class EditorViewModel @Inject constructor(
     val isFavorite = MutableStateFlow(false)
     var accent: CardAccent = CardAccent.DEFAULT
         private set
+    var creationTime: Long? = null
+        private set
 
     /** Emits true when a previously unsaved draft was restored on editor open. */
     val hasRestoredDraft = MutableStateFlow(false)
@@ -90,6 +93,7 @@ class EditorViewModel @Inject constructor(
             _uiState.value == EditorUiState.Saving || _uiState.value == EditorUiState.Saved) return
         loadedArgumentId = requestedId
         _uiState.value = EditorUiState.Loading
+        creationTime = null
 
         if (id == null || id == -1L) {
             // New note
@@ -129,6 +133,7 @@ class EditorViewModel @Inject constructor(
                 val note = repository.getNoteById(id)
                 if (note != null) {
                     noteId = note.id
+                    creationTime = BoardOrdering.creationTime(note)
                     openedRevision = note.textRevision()
                     sessionRevision = openedRevision
                     initialAccent = NoteColorMetadata.accent(note.content)
@@ -323,6 +328,7 @@ class EditorViewModel @Inject constructor(
             )
         }
         noteId = saved.id
+        creationTime = BoardOrdering.creationTime(saved)
         openedRevision = saved.textRevision()
         sessionRevision = openedRevision
         // A metadata-only save may have preserved text or metadata from a concurrent

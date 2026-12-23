@@ -142,7 +142,6 @@ class NotesRepository @Inject constructor(
             category = category,
             favorite = favorite,
             modified = now / 1000,
-            created = now / 1000,
             syncStatus = SyncStatus.DIRTY
         )
         noteDao.insert(entity)
@@ -343,6 +342,8 @@ class NotesRepository @Inject constructor(
                 favorite = result.favorite,
                 etag = result.etag ?: local.etag,
                 modified = result.modified,
+                created = MetadataTime.validSeconds(result.created)
+                    ?: MetadataTime.validSeconds(remote.created) ?: local.created,
                 syncStatus = SyncStatus.SYNCED,
                 editBaseRevision = null,
                 editBaseFavorite = null
@@ -548,8 +549,11 @@ class NotesRepository @Inject constructor(
                 else candidates.firstOrNull()
             if (primary == null || (primary.syncStatus == SyncStatus.SYNCED && needsDownload(summary, primary))) {
                 changed.add(summary)
-            } else if (primary.created == null && summary.created != null) {
-                localWriteMutex.withLock { noteDao.rememberCreationDate(primary.id, summary.created) }
+            } else {
+                val created = MetadataTime.validSeconds(summary.created)
+                if (created != null && primary.created != created) {
+                    localWriteMutex.withLock { noteDao.rememberCreationDate(primary.id, created) }
+                }
             }
         }
         Log.d(tag, "Server index: ${index.size} notes, ${changed.size} bodies to download")
@@ -561,7 +565,7 @@ class NotesRepository @Inject constructor(
                     async {
                         val document = notesApi.getNote(summary.id)
                         checkRemoteDocument(document, summary.id)
-                        document.copy(created = document.created ?: summary.created)
+                        document.copy(created = MetadataTime.validSeconds(document.created) ?: MetadataTime.validSeconds(summary.created))
                     }
                 }.awaitAll()
             }
@@ -612,12 +616,15 @@ class NotesRepository @Inject constructor(
             val updated = primary.copy(
                 title = dto.title.orEmpty(), content = checkNotNull(dto.content),
                 category = dto.category.orEmpty(), favorite = dto.favorite,
-                etag = dto.etag, modified = dto.modified, created = primary.created ?: dto.created
+                etag = dto.etag, modified = dto.modified, created = MetadataTime.validSeconds(dto.created) ?: primary.created
             )
             if (updated != primary) noteDao.updateSyncedFromServer(
                 primary.id, dto.id, updated.title, updated.content, updated.category,
                 updated.favorite, updated.etag, updated.modified, updated.created
             )
+        } else {
+            val created = MetadataTime.validSeconds(dto.created)
+            if (created != null && primary.created != created) noteDao.rememberCreationDate(primary.id, created)
         }
     }
 
@@ -736,19 +743,22 @@ class NotesRepository @Inject constructor(
         val preserved = !dto.error && dto.content == sentContent && dto.favorite == sentFavorite
         val deletedDuringCreate = localWriteMutex.withLock {
             val latest = noteDao.getNoteById(pushedSnapshot.id) ?: return@withLock wasCreatedOnServer
+            // A newly created server file must never inherit the native timestamp of a deleted file.
+            val creation = MetadataTime.validSeconds(dto.created) ?: latest.created.takeUnless { wasCreatedOnServer }
             when {
                 latest.syncStatus == SyncStatus.PENDING_DELETE -> {
-                    noteDao.update(latest.copy(serverId = dto.id, etag = dto.etag, modified = dto.modified))
+                    noteDao.update(latest.copy(serverId = dto.id, etag = dto.etag, modified = dto.modified, created = creation))
                 }
                 !preserved -> {
                     // Keep the complete local document; never accept a partial server response.
                     // Remember a successful POST's ID to avoid recreating it on retry.
-                    noteDao.update(latest.copy(serverId = dto.id, syncStatus = SyncStatus.DIRTY))
+                    noteDao.update(latest.copy(serverId = dto.id, created = creation, syncStatus = SyncStatus.DIRTY))
                 }
                 hasLocalEditsSince(latest, pushedSnapshot) -> {
                     noteDao.update(latest.copy(
                         serverId = dto.id,
                         etag = dto.etag,
+                        created = creation,
                         syncStatus = SyncStatus.DIRTY,
                         editBaseRevision = dto.toEntity().textRevision(),
                         editBaseFavorite = dto.favorite,
@@ -761,7 +771,7 @@ class NotesRepository @Inject constructor(
                         serverId = dto.id,
                         etag = dto.etag,
                         modified = dto.modified,
-                        created = latest.created ?: dto.created,
+                        created = creation,
                         content = checkNotNull(dto.content),
                         title = dto.title ?: latest.title,
                         category = dto.category ?: latest.category,
@@ -811,7 +821,7 @@ fun NoteDto.toEntity() = NoteEntity(
     category = category ?: "",
     favorite = favorite,
     modified = modified,
-    created = created,
+    created = MetadataTime.validSeconds(created),
     etag = etag,
     syncStatus = SyncStatus.SYNCED
 )

@@ -24,7 +24,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.fragment.findNavController
-import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.StaggeredGridLayoutManager
 import android.widget.EditText
 import android.text.InputType
 import com.keepnc.data.local.NoteEntity
@@ -40,12 +40,12 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
- * The main notes list screen — a row-major 2-column grid of note cards.
+ * The main notes list screen — independently stacked columns of note cards.
  *
  * Receives a filter via Bundle arguments (set by [MainActivity] when the user
  * taps a drawer item). Defaults to showing all notes.
  *
- * GridLayoutManager keeps the visual row/column position consistent with saved slots.
+ * The adapter keeps the saved logical order; the masonry layout fills the shorter column.
  */
 @AndroidEntryPoint
 class NotesFragment : Fragment() {
@@ -153,11 +153,8 @@ class NotesFragment : Fragment() {
             canStartDrag = ::canStartBoardDrag
         )
 
-        binding.recyclerView.layoutManager = GridLayoutManager(requireContext(), 2).apply {
-            spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
-                override fun getSpanSize(position: Int) = if (this@NotesFragment.adapter.isHeader(position)) 2 else 1
-            }
-        }
+        binding.recyclerView.layoutManager =
+            StaggeredGridLayoutManager(2, StaggeredGridLayoutManager.VERTICAL)
         binding.recyclerView.adapter = adapter
         (binding.recyclerView.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)
             ?.supportsChangeAnimations = false

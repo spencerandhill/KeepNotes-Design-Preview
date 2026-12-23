@@ -250,7 +250,7 @@ class NotesViewModelTest {
         }
         override suspend fun rememberCreationDate(id: Long, created: Long) {
             val current = notes[id] ?: return
-            if (current.created == null) notes[id] = current.copy(created = created)
+            if (current.serverId != null && current.created != created) notes[id] = current.copy(created = created)
         }
         override suspend fun deleteSyncedByIds(ids: List<Long>) {}
         override suspend fun getNotesByServerId(serverId: Long): List<NoteEntity> = notes.values.filter { it.serverId == serverId }

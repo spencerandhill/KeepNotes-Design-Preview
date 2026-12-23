@@ -18,6 +18,16 @@ class BoardOrderingTest {
     }
 
     @Test
+    fun `displayed creation time follows the same authoritative source as sorting`() {
+        val n = note(1, date = 90000, created = 20000).copy(created = 30)
+        assertEquals(30000L, BoardOrdering.creationTime(n))
+        assertEquals(20000L, BoardOrdering.creationTime(n.copy(created = null)))
+        assertEquals(20000L, BoardOrdering.creationTime(n.copy(serverId = null)))
+        assertEquals(30000L, BoardOrdering.creationTime(n.copy(modified = 999999)))
+        assertNull(BoardOrdering.creationTime(NoteEntity(modified = 99999)))
+    }
+
+    @Test
     fun `fixed card stays in slot when other notes or itself are edited`() {
         val notes = listOf(note(1,10), note(2,20), note(6,15), note(7,12))
         val moved = apply(notes, BoardOrdering.planDrop(notes, 1, 6, false))
@@ -42,6 +52,24 @@ class BoardOrderingTest {
             )!!
         ) }
         assertEquals(ids(notes), ids(edited))
+    }
+
+    @Test
+    fun `native creation takes priority over contradictory header dates`() {
+        val older = note(1, 200000, created = 30000).copy(created = 10)
+        val newest = note(2, 100000, created = 10000).copy(created = 30)
+        val middle = note(3, 300000, created = 40000).copy(created = 20)
+        val notes = listOf(older, newest, middle)
+        assertEquals(listOf(2L, 3L, 1L), ids(notes))
+        assertEquals(listOf(3L, 2L, 1L), ids(listOf(older, newest.copy(created = 0), middle)))
+        val starred = notes.map { if (it.id == 1L) it.copy(favorite = true) else it }
+        assertEquals(listOf(1L, 2L, 3L), ids(starred))
+        assertEquals(ids(notes), ids(starred.map { it.copy(favorite = false) }))
+        val placed = apply(notes, BoardOrdering.planPosition(notes, 2, 2, now = 100000))
+        assertEquals(listOf(3L, 1L, 2L), ids(placed))
+        assertEquals(ids(placed), ids(placed.map { it.copy(modified = 999999) }))
+        val offline = note(4, 1, created = 50000).copy(serverId = null, created = 1)
+        assertEquals(listOf(4L, 2L, 3L, 1L), ids(notes + offline))
     }
 
     @Test

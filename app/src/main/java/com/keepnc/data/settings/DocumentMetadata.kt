@@ -9,7 +9,8 @@ internal object MetadataTime {
     fun encode(value: Long?): String = value?.let { format.format(Instant.ofEpochMilli(it)) } ?: "unknown"
     fun decode(value: String?): Long? = runCatching { Instant.parse(value).toEpochMilli() }
         .getOrNull()?.takeIf { it in 1..253402300799999L }
-    fun fromSeconds(value: Long?): Long? = value?.takeIf { it in 1..253402300799L }?.times(1000)
+    fun validSeconds(value: Long?): Long? = value?.takeIf { it in 1..253402300799L }
+    fun fromSeconds(value: Long?): Long? = validSeconds(value)?.times(1000)
 }
 
 /** A reset is a timestamped tombstone so a concurrent stale placement cannot resurrect it. */

@@ -32,43 +32,38 @@ data class NoteEntity(
     val modified: Long = 0L,
     val etag: String? = null,
     val syncStatus: SyncStatus = SyncStatus.DIRTY,
+    // Native file creation time (Unix seconds), if supplied by Nextcloud.
     val created: Long? = null,
     // Baseline of the last server document before a pending edit. No duplicate Markdown.
     val editBaseRevision: String? = null,
     val editBaseFavorite: Boolean? = null
 ) {
-    /**
-     * Short preview text for the card grid. Not stored in the database.
-     * Takes up to 10 full lines without cutting lines mid-sentence or mid-tag.
-     * Android TextView handles layout truncating (maxLines=8, ellipsize=end).
-     */
+    /** Bounded Markdown for cards; the full document is never modified. */
     @get:Ignore
-    val excerpt: String get() {
-        val trimmed = NoteColorMetadata.split(content).body.trim()
-        if (trimmed.isEmpty()) return ""
+    val excerpt: String get() = cardPreview().text
 
-        // Strip duplicate title from first line if present
+    internal fun cardPreview(): NoteExcerpt {
+        val trimmed = NoteColorMetadata.split(content).body.trim()
+        if (trimmed.isEmpty()) return NoteExcerpt("", false)
+
+        // Strip a duplicate title before counting preview lines.
         val text = if (title.isNotBlank() && trimmed.substringBefore('\n').trim() == title.trim()) {
             trimmed.substringAfter('\n', missingDelimiterValue = "").trimStart('\r', '\n')
         } else {
             trimmed
         }
 
-        // Take up to 10 complete lines
-        val lines = text.lines().take(10)
-        val candidate = lines.joinToString("\n")
+        val lines = text.lineSequence().take(11).toList()
+        val candidate = lines.take(10).joinToString("\n")
+        if (candidate.length <= 1000) return NoteExcerpt(candidate, lines.size > 10)
 
-        // Cap at 1000 characters for safety on unusually large paragraphs
-        return if (candidate.length <= 1000) {
-            candidate
-        } else {
-            val sub = candidate.substring(0, 1000)
-            val lastNewline = sub.lastIndexOf('\n')
-            if (lastNewline > 100) {
-                sub.substring(0, lastNewline)
-            } else {
-                sub.substringBeforeLast(' ')
-            }
-        }
+        // Prefer a complete line or word, without splitting a Unicode surrogate pair.
+        val prefix = candidate.take(1000).let { if (it.last().isHighSurrogate()) it.dropLast(1) else it }
+        val lastNewline = prefix.lastIndexOf('\n')
+        val excerpt = if (lastNewline > 100) prefix.substring(0, lastNewline)
+            else prefix.substringBeforeLast(' ')
+        return NoteExcerpt(excerpt, true)
     }
 }
+
+internal data class NoteExcerpt(val text: String, val truncated: Boolean)

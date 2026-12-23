@@ -7,18 +7,22 @@ import android.graphics.Point
 import android.graphics.Color
 import android.graphics.Typeface
 import android.util.TypedValue
+import androidx.core.view.doOnLayout
+import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
+import androidx.recyclerview.widget.StaggeredGridLayoutManager
 import androidx.core.view.ViewCompat
 import com.google.android.material.color.MaterialColors
 import com.keepnc.R
 import com.keepnc.data.local.NoteEntity
 import com.keepnc.data.local.SyncStatus
 import com.keepnc.data.repository.PendingFavoriteChange
+import com.keepnc.data.settings.BoardOrdering
 import com.keepnc.data.settings.FontSizePreset
 import com.keepnc.data.settings.CardStyle
 import com.keepnc.data.settings.CardAccent
@@ -26,6 +30,7 @@ import com.keepnc.data.settings.NoteColorMetadata
 import com.keepnc.databinding.ItemNoteCardBinding
 import com.keepnc.databinding.ItemNoteSectionBinding
 import com.keepnc.ui.MarkwonFactory
+import com.keepnc.ui.showCreationDate
 
 /**
  * RecyclerView adapter for the note card grid.
@@ -103,6 +108,22 @@ class NoteCardAdapter(
         private var normalWidth = 0
         private var starForeground = 0
         private var starSecondary = 0
+        private var sourceTruncated = false
+
+        init {
+            binding.tvContent.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                updatePreviewTruncation()
+            }
+        }
+
+        private fun updatePreviewTruncation() {
+            val content = binding.tvContent
+            val layout = content.layout
+            val layoutTruncated = content.isVisible && layout != null && layout.lineCount > 0 &&
+                (layout.lineCount > content.maxLines ||
+                    layout.getLineEnd(minOf(layout.lineCount, content.maxLines) - 1) < content.text.length)
+            binding.tvPreviewTruncated.isVisible = sourceTruncated || layoutTruncated
+        }
 
         private fun dp(value: Int): Int =
             (value * binding.root.resources.displayMetrics.density + 0.5f).toInt()
@@ -144,31 +165,24 @@ class NoteCardAdapter(
                 binding.tvTitle.text = note.title
             }
 
-            // Content excerpt rendered as Markdown (includes task-list checkboxes).
-            // Nextcloud Notes stores the title as the first line of content, so we
-            // strip it here to avoid showing it twice (the card header already has it).
-            val rawExcerpt = note.excerpt
-            val excerpt = if (note.title.isNotBlank()) {
-                val firstLine = rawExcerpt.substringBefore('\n').trim()
-                if (firstLine == note.title.trim()) {
-                    rawExcerpt.substringAfter('\n', missingDelimiterValue = "").trimStart('\r', '\n')
-                } else rawExcerpt
-            } else rawExcerpt
-
-            val formattedExcerpt = MarkwonFactory.formatChecklistStrikethrough(excerpt)
-
-            if (formattedExcerpt.isBlank()) {
-                binding.tvContent.visibility = View.GONE
-            } else {
-                binding.tvContent.visibility = View.VISIBLE
+            // The excerpt reports source truncation; the TextView layout reports visual truncation.
+            val preview = note.cardPreview()
+            sourceTruncated = preview.truncated
+            val formattedExcerpt = MarkwonFactory.formatChecklistStrikethrough(preview.text)
+            binding.tvContent.isVisible = formattedExcerpt.isNotBlank()
+            if (binding.tvContent.isVisible) {
                 markwon.setMarkdown(binding.tvContent, formattedExcerpt)
-                // Markwon sets LinkMovementMethod which swallows all touch events —
-                // remove it so clicks bubble up to the MaterialCardView instead.
+                // Let the card, rather than Markdown links, receive taps and long presses.
                 binding.tvContent.movementMethod = null
                 binding.tvContent.isClickable = false
                 binding.tvContent.isLongClickable = false
                 binding.tvContent.isFocusable = false
+            } else {
+                binding.tvContent.text = ""
             }
+            binding.tvPreviewTruncated.isVisible = sourceTruncated
+            binding.tvContent.doOnLayout { updatePreviewTruncation() }
+            binding.tvCreated.showCreationDate(BoardOrdering.creationTime(note))
 
             // Category chip
             if (note.category.isBlank()) {
@@ -216,6 +230,8 @@ class NoteCardAdapter(
                 else MaterialColors.getColor(card, com.google.android.material.R.attr.colorOutlineVariant)
             binding.tvTitle.setTextColor(foreground)
             binding.tvContent.setTextColor(secondary)
+            binding.tvPreviewTruncated.setTextColor(secondary)
+            binding.tvCreated.setTextColor(secondary)
             binding.tvContent.setLinkTextColor(if (customAccent) foreground else MaterialColors.getColor(card, com.google.android.material.R.attr.colorPrimary))
             starForeground = foreground
             starSecondary = secondary
@@ -327,8 +343,6 @@ class NoteCardAdapter(
         diff.dispatchUpdatesTo(this)
     }
 
-    fun isHeader(position: Int): Boolean = items.getOrNull(position) is NoteBoardItem.Header
-
     fun itemAt(position: Int): NoteBoardItem? = items.getOrNull(position)
 
     fun groupSlotAt(position: Int): Int? = items.groupSlotAt(position)
@@ -350,11 +364,16 @@ class NoteCardAdapter(
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
         val inflater = LayoutInflater.from(parent.context)
-        return if (viewType == TYPE_HEADER) {
+        val holder = if (viewType == TYPE_HEADER) {
             HeaderViewHolder(ItemNoteSectionBinding.inflate(inflater, parent, false))
         } else {
             NoteViewHolder(ItemNoteCardBinding.inflate(inflater, parent, false))
         }
+        // Headers span the whole board, so normal notes never fill space left
+        // above the separator by a shorter favorite column.
+        (holder.itemView.layoutParams as StaggeredGridLayoutManager.LayoutParams).isFullSpan =
+            viewType == TYPE_HEADER
+        return holder
     }
 
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {

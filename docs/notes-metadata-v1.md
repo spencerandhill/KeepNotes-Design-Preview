@@ -26,8 +26,12 @@ Markdown body
 - Order is separate for favorite and non-favorite sections. A placement is a
   zero-based logical slot followed by its revision timestamp. `auto` means no
   placement; `auto@timestamp` is a revisioned reset which must not resurrect on merge.
-  Automatic notes sort by creation date descending; unknown dates sort last with
-  stable ID tie-break. Existing placements account for newer arrivals. Reordering
+  Automatic notes sort by creation date descending. Android and web prefer the native
+  Nextcloud file creation time when available, falling back to the V1 creation date
+  (including date-only values). Unknown dates sort last with a stable server ID
+  tie-break. Offline notes use their original V1 creation time until a file is created
+  on the server. Cache native timestamps from the normal sync index, without
+  downloading or rewriting unchanged Markdown bodies. Existing placements account for newer arrivals. Reordering
   updates the affected reservations; it does not edit the body.
 - The native Nextcloud favorite field is authoritative for section membership.
 - Preserve unknown valid V1 fields when rewriting. Reject malformed or unsupported
