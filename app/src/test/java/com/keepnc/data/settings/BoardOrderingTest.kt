@@ -45,6 +45,24 @@ class BoardOrderingTest {
     }
 
     @Test
+    fun `native creation takes priority over contradictory header dates`() {
+        val older = note(1, 200000, created = 30000).copy(created = 10)
+        val newest = note(2, 100000, created = 10000).copy(created = 30)
+        val middle = note(3, 300000, created = 40000).copy(created = 20)
+        val notes = listOf(older, newest, middle)
+        assertEquals(listOf(2L, 3L, 1L), ids(notes))
+        assertEquals(listOf(3L, 2L, 1L), ids(listOf(older, newest.copy(created = 0), middle)))
+        val starred = notes.map { if (it.id == 1L) it.copy(favorite = true) else it }
+        assertEquals(listOf(1L, 2L, 3L), ids(starred))
+        assertEquals(ids(notes), ids(starred.map { it.copy(favorite = false) }))
+        val placed = apply(notes, BoardOrdering.planPosition(notes, 2, 2, now = 100000))
+        assertEquals(listOf(3L, 1L, 2L), ids(placed))
+        assertEquals(ids(placed), ids(placed.map { it.copy(modified = 999999) }))
+        val offline = note(4, 1, created = 50000).copy(serverId = null, created = 1)
+        assertEquals(listOf(4L, 2L, 3L, 1L), ids(notes + offline))
+    }
+
+    @Test
     fun `raw and date-only creation dates are used without guessing from modified`() {
         val raw = NoteEntity(id = 1, content = "Raw", created = 1704153600L, modified = 1)
         val dayOnly = NoteEntity(id = 2, content = """<!-- ncnotes:metadata v1
