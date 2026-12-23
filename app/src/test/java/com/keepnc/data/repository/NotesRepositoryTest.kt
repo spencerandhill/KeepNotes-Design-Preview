@@ -617,11 +617,38 @@ class NotesRepositoryTest {
         assertTrue(fakeApi.writtenIds.isEmpty())
         val order = { com.keepnc.data.settings.BoardOrdering.sort(fakeDao.notes.values.toList()).map { it.serverId } }
         assertEquals(listOf(100L, 101L), order())
+        fakeApi.remoteNotes[1] = fakeApi.remoteNotes[1].copy(created = 12)
+        assertTrue(repository.syncWithServer().isSuccess)
+        assertEquals(listOf(101L, 100L), order())
+        assertTrue(fakeApi.downloadedIds.isEmpty())
+        assertTrue(fakeApi.writtenIds.isEmpty())
+        fakeApi.remoteNotes[1] = fakeApi.remoteNotes[1].copy(created = 0)
+        assertTrue(repository.syncWithServer().isSuccess)
+        assertEquals(listOf(101L, 100L), order())
         fakeApi.remoteNotes[1] = fakeApi.remoteNotes[1].copy(created = null, content = "Edited", modified = 40, etag = "new")
         assertTrue(repository.syncWithServer().isSuccess)
         assertEquals(listOf(101L), fakeApi.downloadedIds)
+        assertEquals(listOf(101L, 100L), order())
+        assertEquals(12L, fakeDao.notes.values.first { it.serverId == 101L }.created)
+        fakeApi.remoteNotes[1] = fakeApi.remoteNotes[1].copy(created = 3, content = "Edited again", etag = "newer")
+        assertTrue(repository.syncWithServer().isSuccess)
         assertEquals(listOf(100L, 101L), order())
-        assertEquals(5L, fakeDao.notes.values.first { it.serverId == 101L }.created)
+        assertEquals(3L, fakeDao.notes.values.first { it.serverId == 101L }.created)
+        assertTrue(fakeApi.writtenIds.isEmpty())
+    }
+
+    @Test
+    fun `new local notes learn native file creation when uploaded`() = runTest(testDispatcher) {
+        val id = repository.createNote("New", "Text", "", false)
+        val local = fakeDao.notes.getValue(id)
+        assertNull(local.created)
+        assertNotNull(NoteColorMetadata.creation(local.content))
+        fakeApi.nextFileCreation = 42L
+        assertTrue(repository.syncWithServer().isSuccess)
+        val synced = fakeDao.notes.getValue(id)
+        assertEquals(42L, synced.created)
+        assertEquals(local.content, synced.content)
+        assertEquals(SyncStatus.SYNCED, synced.syncStatus)
     }
 
     @Test
@@ -872,7 +899,7 @@ class NotesRepositoryTest {
         }
         override suspend fun rememberCreationDate(id: Long, created: Long) {
             val current = notes[id] ?: return
-            if (current.created == null) notes[id] = current.copy(created = created)
+            if (current.serverId != null && current.created != created) notes[id] = current.copy(created = created)
         }
         override suspend fun deleteSyncedByIds(ids: List<Long>) {
             for (id in ids) if (notes[id]?.syncStatus == SyncStatus.SYNCED) notes.remove(id)
@@ -939,11 +966,12 @@ class NotesRepositoryTest {
             check(failDownloadId != id) { "Download failed" }
             return remoteNotes.first { it.id == id }
         }
+        var nextFileCreation: Long? = null
         override suspend fun createNote(note: NoteCreateRequest): NoteDto {
             createNoteGate?.await()
             check(!failCreate) { "Create failed" }
             val id = maxOf(999L, (remoteNotes.maxOfOrNull { it.id } ?: 0L) + 1L)
-            val created = NoteDto(id = id, title = note.title, content = note.content, category = note.category, favorite = note.favorite, etag = "etag-new", modified = note.modified ?: 100L)
+            val created = NoteDto(id = id, title = note.title, content = note.content, category = note.category, favorite = note.favorite, etag = "etag-new", modified = note.modified ?: 100L, created = nextFileCreation)
             remoteNotes.add(created)
             return created
         }
