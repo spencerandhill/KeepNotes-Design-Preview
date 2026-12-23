@@ -17,6 +17,7 @@ internal fun TextView.showCreationDate(timestamp: Long?, includeLabel: Boolean =
             .format(Instant.ofEpochMilli(it))
     }
     isVisible = date != null
-    contentDescription = date?.let { context.getString(R.string.note_created_date, it) }
-    text = if (includeLabel) contentDescription.orEmpty() else date.orEmpty()
+    val label = date?.let { context.getString(R.string.note_created_date, it) }
+    contentDescription = label
+    text = if (includeLabel) label.orEmpty() else date.orEmpty()
 }
