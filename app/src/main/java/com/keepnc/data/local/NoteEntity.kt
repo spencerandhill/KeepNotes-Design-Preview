@@ -32,6 +32,7 @@ data class NoteEntity(
     val modified: Long = 0L,
     val etag: String? = null,
     val syncStatus: SyncStatus = SyncStatus.DIRTY,
+    // Native file creation time (Unix seconds), if supplied by Nextcloud.
     val created: Long? = null,
     // Baseline of the last server document before a pending edit. No duplicate Markdown.
     val editBaseRevision: String? = null,
