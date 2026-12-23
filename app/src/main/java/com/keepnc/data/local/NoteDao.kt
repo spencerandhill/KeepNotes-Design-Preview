@@ -80,8 +80,11 @@ interface NoteDao {
         favorite: Boolean, etag: String?, modified: Long, created: Long?
     )
 
-    /** Learn a creation date from the server index without fetching the Markdown body. */
-    @Query("UPDATE notes SET created = :created WHERE id = :id AND created IS NULL")
+    /** Refresh a known file creation time independently of Markdown and sync status. */
+    @Query("""
+        UPDATE notes SET created = :created
+        WHERE id = :id AND serverId IS NOT NULL AND (created IS NULL OR created != :created)
+    """)
     suspend fun rememberCreationDate(id: Long, created: Long)
 
     /** Only delete synced cache rows; pending changes must survive a remote refresh. */
