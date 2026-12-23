@@ -218,4 +218,6 @@
     <string name="acknowledgments_source_code_desc">Ver repositorio en GitHub</string>
     <string name="acknowledgments_open_profile_cd">Abrir %1$s en GitHub</string>
     <string name="acknowledgments_no_browser">No se encontró ninguna aplicación de navegador para abrir este enlace.</string>
+    <string name="note_created_date">Creada: %1$s</string>
+    <string name="note_preview_truncated">Vista previa recortada</string>
 </resources>

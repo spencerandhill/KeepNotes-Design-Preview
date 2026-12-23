@@ -62,7 +62,7 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix = ".preview"
-            versionNameSuffix = "-design-preview.22"
+            versionNameSuffix = "-design-preview.23"
 
             // Test APK uses the same optimization rules as upstream release.
             // Keep the debug signing config so no release credentials are required.

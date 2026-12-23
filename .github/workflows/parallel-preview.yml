@@ -2,7 +2,7 @@ name: Build optimized KeepNotes Design Preview
 on:
   workflow_dispatch:
   push:
-    branches: [ci/design-preview-pr-22]
+    branches: [ci/design-preview-pr-23]
 permissions:
   contents: read
 jobs:
@@ -27,7 +27,7 @@ jobs:
           "$tools/apksigner" verify --verbose --print-certs "$apk"
           "$tools/aapt" dump badging "$apk" | tee /tmp/preview-badging.txt
           grep -F "package: name='com.keepnc.preview'" /tmp/preview-badging.txt
-          grep -F "versionName='1.2.2-design-preview.22'" /tmp/preview-badging.txt
+          grep -F "versionName='1.2.2-design-preview.23'" /tmp/preview-badging.txt
           grep -F "label='KeepNotes Design Preview'" /tmp/preview-badging.txt
           "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > /tmp/preview-manifest.txt
           if grep -Eq 'android:debuggable.*=\(type 0x12\)0xffffffff' /tmp/preview-manifest.txt; then
@@ -41,7 +41,7 @@ jobs:
           fi
       - uses: actions/upload-artifact@v4
         with:
-          name: KeepNotes-Design-Preview-1.2.2-22-optimized
+          name: KeepNotes-Design-Preview-1.2.2-23-optimized
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
@@ -63,7 +63,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: KeepNotes-Design-Preview-1.2.2-22-optimized
+          name: KeepNotes-Design-Preview-1.2.2-23-optimized
           path: preview-apk
       - name: Enable KVM
         run: |

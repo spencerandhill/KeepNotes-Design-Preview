@@ -7,7 +7,7 @@ import com.keepnc.data.local.NoteEntity
  * New membership reserves additional room at the beginning, independent of edits to known notes.
  */
 object BoardOrdering {
-    private fun creationTime(note: NoteEntity): Long? {
+    internal fun creationTime(note: NoteEntity): Long? {
         // The server's file creation time is authoritative once the note exists there.
         val native = MetadataTime.fromSeconds(note.created)
         return if (note.serverId != null) native ?: NoteColorMetadata.creation(note.content)

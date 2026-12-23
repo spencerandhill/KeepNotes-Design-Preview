@@ -18,6 +18,16 @@ class BoardOrderingTest {
     }
 
     @Test
+    fun `displayed creation time follows the same authoritative source as sorting`() {
+        val n = note(1, date = 90000, created = 20000).copy(created = 30)
+        assertEquals(30000L, BoardOrdering.creationTime(n))
+        assertEquals(20000L, BoardOrdering.creationTime(n.copy(created = null)))
+        assertEquals(20000L, BoardOrdering.creationTime(n.copy(serverId = null)))
+        assertEquals(30000L, BoardOrdering.creationTime(n.copy(modified = 999999)))
+        assertNull(BoardOrdering.creationTime(NoteEntity(modified = 99999)))
+    }
+
+    @Test
     fun `fixed card stays in slot when other notes or itself are edited`() {
         val notes = listOf(note(1,10), note(2,20), note(6,15), note(7,12))
         val moved = apply(notes, BoardOrdering.planDrop(notes, 1, 6, false))

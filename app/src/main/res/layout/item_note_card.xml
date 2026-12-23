@@ -68,10 +68,23 @@
             android:textColor="?attr/colorOnSurfaceVariant"
             android:includeFontPadding="false"
             android:maxLines="8"
-            android:ellipsize="end"
             app:layout_constraintTop_toBottomOf="@id/header_bottom"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintEnd_toEndOf="parent" />
+
+        <TextView
+            android:id="@+id/tv_preview_truncated"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="@string/note_preview_ellipsis"
+            android:contentDescription="@string/note_preview_truncated"
+            android:textAppearance="?attr/textAppearanceBodySmall"
+            android:textColor="?attr/colorOnSurfaceVariant"
+            android:includeFontPadding="false"
+            android:visibility="gone"
+            app:layout_constraintTop_toBottomOf="@id/tv_content"
+            app:layout_constraintStart_toStartOf="parent" />
 
         <!-- Category chip — hidden when blank -->
         <TextView
@@ -91,8 +104,26 @@
             android:paddingEnd="8dp"
             android:paddingTop="2dp"
             android:paddingBottom="2dp"
-            app:layout_constraintTop_toBottomOf="@id/tv_content"
+            app:layout_constraintTop_toBottomOf="@id/tv_preview_truncated"
+            app:layout_constraintStart_toStartOf="parent" />
+
+        <TextView
+            android:id="@+id/tv_created"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:layout_marginEnd="4dp"
+            android:textAppearance="?attr/textAppearanceLabelSmall"
+            android:textColor="?attr/colorOnSurfaceVariant"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:visibility="gone"
+            app:layout_constrainedWidth="true"
+            app:layout_constraintHorizontal_bias="1"
             app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintEnd_toStartOf="@id/iv_sync_indicator"
+            app:layout_constraintTop_toBottomOf="@id/tv_category"
             app:layout_constraintBottom_toBottomOf="parent" />
 
         <!-- Sync pending indicator dot (shown when note has unsynced changes) -->
