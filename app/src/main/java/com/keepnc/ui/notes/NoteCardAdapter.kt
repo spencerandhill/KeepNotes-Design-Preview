@@ -15,6 +15,7 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
+import androidx.recyclerview.widget.StaggeredGridLayoutManager
 import androidx.core.view.ViewCompat
 import com.google.android.material.color.MaterialColors
 import com.keepnc.R
@@ -342,8 +343,6 @@ class NoteCardAdapter(
         diff.dispatchUpdatesTo(this)
     }
 
-    fun isHeader(position: Int): Boolean = items.getOrNull(position) is NoteBoardItem.Header
-
     fun itemAt(position: Int): NoteBoardItem? = items.getOrNull(position)
 
     fun groupSlotAt(position: Int): Int? = items.groupSlotAt(position)
@@ -365,11 +364,16 @@ class NoteCardAdapter(
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
         val inflater = LayoutInflater.from(parent.context)
-        return if (viewType == TYPE_HEADER) {
+        val holder = if (viewType == TYPE_HEADER) {
             HeaderViewHolder(ItemNoteSectionBinding.inflate(inflater, parent, false))
         } else {
             NoteViewHolder(ItemNoteCardBinding.inflate(inflater, parent, false))
         }
+        // Headers span the whole board, so normal notes never fill space left
+        // above the separator by a shorter favorite column.
+        (holder.itemView.layoutParams as StaggeredGridLayoutManager.LayoutParams).isFullSpan =
+            viewType == TYPE_HEADER
+        return holder
     }
 
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {

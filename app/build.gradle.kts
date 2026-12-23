@@ -42,7 +42,7 @@ android {
         applicationId = "com.keepnc"
         minSdk = 28
         targetSdk = 35
-        versionCode = 25
+        versionCode = 26
         versionName = "1.2.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -62,7 +62,7 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix = ".preview"
-            versionNameSuffix = "-design-preview.23"
+            versionNameSuffix = "-design-preview.24"
 
             // Test APK uses the same optimization rules as upstream release.
             // Keep the debug signing config so no release credentials are required.

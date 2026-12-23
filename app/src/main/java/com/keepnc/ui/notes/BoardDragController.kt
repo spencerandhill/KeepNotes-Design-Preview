@@ -10,7 +10,8 @@ import kotlin.math.roundToInt
 
 /**
  * One listener on the whole board, not on recycled/moving cards.
- * Hit testing uses logical grid slots and layout bounds, not animated card translations.
+ * Freeze visible drop regions while preview cards move. Refresh them when edge scrolling
+ * reveals more notes; hit testing uses card bounds, not imaginary equal-height rows.
  */
 internal class BoardDragController(
     private val recycler: RecyclerView,
@@ -28,6 +29,7 @@ internal class BoardDragController(
     private var lastHitY = Float.NaN
     private val density = recycler.resources.displayMetrics.density
     private val rect = Rect()
+    private var dropAreas = emptyList<BoardDropArea>()
 
     private val edgeScroll = object : Runnable {
         override fun run() {
@@ -41,7 +43,9 @@ internal class BoardDragController(
             }
             if (!lastHitX.isNaN() && speed != 0 && recycler.canScrollVertically(if (speed > 0) 1 else -1)) {
                 recycler.scrollBy(0, speed)
-                updateHover()
+                // RecyclerView attaches the next batch as it scrolls. Capture the
+                // new viewport, then keep those regions stable during preview moves.
+                if (captureDropAreas()) updateHover()
             }
             recycler.postDelayed(this, 16L)
         }
@@ -56,10 +60,14 @@ internal class BoardDragController(
                 if (!canDrag() || session != null) return false
                 val notes = adapter.snapshotNotes()
                 if (notes.none { it.id == card.id && it.favorite == card.favorite }) return false
+                recycler.stopScroll()
                 session = BoardDragSession(notes, card)
+                if (!captureDropAreas() || dropAreas.isEmpty()) {
+                    stopTracking()
+                    return false
+                }
                 lastHitX = Float.NaN
                 lastHitY = Float.NaN
-                recycler.stopScroll()
                 adapter.showDragPreview(notes, card.id, false)
                 onDragStateChanged(true)
                 return true
@@ -75,7 +83,8 @@ internal class BoardDragController(
                 inside = true
                 pointerX = event.x
                 pointerY = event.y
-                // Don't let animated, variable-height rows change the target under a stationary finger.
+                if (dropAreas.isEmpty() && !captureDropAreas()) return true
+                // Do not change the destination just because the preview reflowed.
                 if (pointerMoved()) updateHover()
             }
             DragEvent.ACTION_DRAG_EXITED -> {
@@ -83,6 +92,7 @@ internal class BoardDragController(
                 recycler.removeCallbacks(edgeScroll)
                 lastHitX = Float.NaN
                 lastHitY = Float.NaN
+                dropAreas = emptyList()
                 session?.let { show(it, null) }
             }
             DragEvent.ACTION_DROP -> {
@@ -93,7 +103,8 @@ internal class BoardDragController(
                 // Commit only a position actually previewed. If Android delivers a final location
                 // outside that area, do not silently save a different position.
                 val stillValid = inside && pointerInsideBoard() &&
-                    (!pointerMoved() || hitSlot(active) == last.requestedSlot)
+                    !recycler.hasPendingAdapterUpdates() &&
+                    (!pointerMoved() || hitSlot() == last.requestedSlot)
                 stopTracking()
                 if (stillValid && last is BoardDragSession.Preview.Ready) {
                     adapter.acceptDragPreview()
@@ -118,11 +129,9 @@ internal class BoardDragController(
 
     private fun updateHover() {
         val active = session ?: return
-        // RecyclerView may have a pending layout after a move. Its previous layout positions
-        // still describe the same grid slots, independent of which note occupies them.
         lastHitX = pointerX
         lastHitY = pointerY
-        show(active, hitSlot(active))
+        show(active, hitSlot())
     }
 
     private fun show(active: BoardDragSession, slot: Int?) {
@@ -131,29 +140,36 @@ internal class BoardDragController(
         if (previous !== next) adapter.showDragPreview(next.displayNotes, active.source.id, next is BoardDragSession.Preview.Ready)
     }
 
-    /** Cards in each row occupy logical cells; gaps and a last half-empty row are droppable. */
-    private fun hitSlot(active: BoardDragSession): Int? {
-        if (!pointerInsideBoard()) return null
-        val layout = recycler.layoutManager ?: return null
-        var position = RecyclerView.NO_POSITION
-        var distance = Float.MAX_VALUE
-        for (i in 0 until recycler.childCount) {
-            val child = recycler.getChildAt(i)
-            val index = recycler.getChildLayoutPosition(child)
-            if (index == RecyclerView.NO_POSITION) continue
-            layout.getDecoratedBoundsWithMargins(child, rect)
-            if (pointerY < rect.top || pointerY >= rect.bottom) continue
-            val item = adapter.itemAt(index)
-            if (item !is NoteBoardItem.Card || item.note.favorite != active.source.favorite) continue
-            val dx = abs(pointerX - rect.exactCenterX())
-            if (dx < distance) {
-                distance = dx
-                position = index
+    /**
+     * Capture actual decorated card rectangles, including margins. Only the dragged
+     * note's section is a valid target; the shorter column's empty tail is not.
+     * Adapter positions are read only when the layout and adapter agree.
+     */
+    private fun captureDropAreas(): Boolean {
+        val active = session ?: return false
+        if (recycler.hasPendingAdapterUpdates()) return false
+        val layout = recycler.layoutManager ?: return false
+        dropAreas = buildList {
+            for (i in 0 until recycler.childCount) {
+                val child = recycler.getChildAt(i)
+                val position = recycler.getChildAdapterPosition(child)
+                val item = adapter.itemAt(position) as? NoteBoardItem.Card ?: continue
+                if (item.note.favorite != active.source.favorite) continue
+                val slot = adapter.groupSlotAt(position) ?: continue
+                if (slot !in active.group.indices) continue
+                layout.getDecoratedBoundsWithMargins(child, rect)
+                // When a fixed reservation resolves a requested slot differently,
+                // holding the ghost after scrolling should retain that request.
+                val target = if (item.note.id == active.source.id)
+                    active.preview.requestedSlot ?: slot else slot
+                add(BoardDropArea(target, rect.left, rect.top, rect.right, rect.bottom))
             }
         }
-        if (position == RecyclerView.NO_POSITION) return null
-        return adapter.groupSlotAt(position)?.takeIf { it in active.group.indices }
+        return true
     }
+
+    private fun hitSlot(): Int? =
+        if (pointerInsideBoard()) dropAreas.slotAt(pointerX, pointerY) else null
 
     private fun pointerInsideBoard(): Boolean =
         pointerX >= 0 && pointerX < recycler.width && pointerY >= 0 && pointerY < recycler.height
@@ -178,6 +194,7 @@ internal class BoardDragController(
     private fun stopTracking() {
         session = null
         inside = false
+        dropAreas = emptyList()
         recycler.removeCallbacks(edgeScroll)
     }
 
