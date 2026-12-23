@@ -218,4 +218,6 @@
     <string name="acknowledgments_source_code_desc">Открыть репозиторий на GitHub</string>
     <string name="acknowledgments_open_profile_cd">Открыть профиль %1$s на GitHub</string>
     <string name="acknowledgments_no_browser">Не найдено приложение браузера для открытия ссылки.</string>
+    <string name="note_created_date">Создано: %1$s</string>
+    <string name="note_preview_truncated">Предпросмотр сокращён</string>
 </resources>

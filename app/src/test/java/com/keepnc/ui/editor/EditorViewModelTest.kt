@@ -297,6 +297,35 @@ class EditorViewModelTest {
     }
 
     @Test
+    fun `card preview reports source truncation only when content is omitted`() {
+        val tenLines = (1..10).joinToString("\n") { "Line $it" }
+        val exact = NoteEntity(title = "Title", content = "Title\n$tenLines")
+        assertFalse(exact.cardPreview().truncated)
+        assertEquals(tenLines, exact.cardPreview().text)
+        val eleven = exact.copy(content = "Title\n$tenLines\nLine 11")
+        assertTrue(eleven.cardPreview().truncated)
+        assertEquals(tenLines, eleven.cardPreview().text)
+        val huge = exact.copy(content = "a".repeat(999) + "😀" + "b")
+        assertTrue(huge.cardPreview().truncated)
+        assertEquals("a".repeat(999), huge.cardPreview().text)
+        assertFalse(NoteEntity(content = "a".repeat(1000)).cardPreview().truncated)
+        assertFalse(NoteEntity(title = "Title", content = "Title").cardPreview().truncated)
+    }
+
+    @Test
+    fun `editor uses native creation time and does not invent a date for a new note`() = runTest {
+        val n = NoteEntity(id = 5L, serverId = 105L, title = "Old note",
+            created = 1704153600L, modified = 1790000000L, syncStatus = SyncStatus.SYNCED)
+        fakeDao.notes[n.id] = n
+        viewModel.loadNote(n.id)
+        advanceUntilIdle()
+        assertEquals(1704153600000L, viewModel.creationTime)
+        viewModel.loadNote(null)
+        advanceUntilIdle()
+        assertNull(viewModel.creationTime)
+    }
+
+    @Test
     fun `when draft exists for note, draft content is restored and hasRestoredDraft is true`() = runTest {
         val note = NoteEntity(
             id = 5L,
@@ -1026,7 +1055,7 @@ class EditorViewModelTest {
         }
         override suspend fun rememberCreationDate(id: Long, created: Long) {
             val current = notes[id] ?: return
-            if (current.created == null) notes[id] = current.copy(created = created)
+            if (current.serverId != null && current.created != created) notes[id] = current.copy(created = created)
         }
         override suspend fun deleteSyncedByIds(ids: List<Long>) {}
         override suspend fun getNotesByServerId(serverId: Long): List<NoteEntity> = notes.values.filter { it.serverId == serverId }

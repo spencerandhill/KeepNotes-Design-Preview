@@ -40,6 +40,7 @@ import com.keepnc.data.settings.SettingsStorage
 import com.keepnc.data.settings.CardAccent
 import com.keepnc.databinding.FragmentEditorBinding
 import com.keepnc.ui.MarkwonFactory
+import com.keepnc.ui.showCreationDate
 import com.keepnc.ui.showNoteAccentPicker
 import com.keepnc.ui.editor.checklist.ChecklistAdapter
 import com.keepnc.ui.editor.checklist.ChecklistItem
@@ -205,6 +206,7 @@ class EditorFragment : Fragment() {
         val colors = EditorNoteColors.resolve(binding.root, viewModel.accent)
         binding.root.setBackgroundColor(colors.background)
         binding.tvTitleLabel.setTextColor(colors.label)
+        binding.tvCreated.setTextColor(colors.secondary)
         binding.etTitle.setTextColor(colors.foreground)
         binding.etTitle.setHintTextColor(colors.secondary)
         binding.etContent.setTextColor(colors.foreground)
@@ -657,6 +659,7 @@ class EditorFragment : Fragment() {
 
     private fun applyMode(mode: EditorMode) {
         editorMode = mode
+        binding.tvCreated.showCreationDate(viewModel.creationTime, includeLabel = true)
         applyNoteAppearance()
         when (mode) {
             EditorMode.CHECKLIST -> {
@@ -974,6 +977,7 @@ class EditorFragment : Fragment() {
                             binding.scrollContent.visibility  = View.GONE
                             binding.scrollPreview.visibility  = View.GONE
                             binding.rvChecklist.visibility    = View.GONE
+                            binding.tvCreated.visibility      = View.GONE
                         }
                         is EditorUiState.Editing -> {
                             binding.progressBar.visibility = View.GONE
